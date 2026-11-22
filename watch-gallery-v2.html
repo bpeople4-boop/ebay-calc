@@ -224,8 +224,8 @@ function dots(label,decorative=false){
 function checkBox(check,choices=false){
  if(!check)return '';
  const buy=arr(check.buy),nobuy=arr(check.nobuy);
- const labels=[buy.length?`買う：${esc(buy.join('・'))}`:'',nobuy.length?`買わない：${esc(nobuy.join('・'))}`:''].filter(Boolean);
- return `<section class="save"><p><span class="mark" aria-hidden="true">⚠</span><b>${esc(arr(check.items).join('・'))}</b></p>${choices&&labels.length?`<p class="check-choices">${labels.join(' ／ ')}</p>`:''}</section>`;
+ const labels=[buy.length?`買う：${esc(buy.join('、'))}`:'',nobuy.length?`買わない：${esc(nobuy.join('、'))}`:''].filter(Boolean);
+ return `<section class="save"><p><span class="mark" aria-hidden="true">⚠</span><b>${esc(arr(check.items).join('・'))}</b></p>${choices&&labels.length?`<p class="check-choices">${labels.join('　／　')}</p>`:''}</section>`;
 }
 function card({d,l,m,k},showModel=false){
  const warnings=arr(k.saves).filter(s=>s.card===true).length;
@@ -298,7 +298,7 @@ function kinds(d,l){
 function siblings(d,l,m,k){
  const others=m.kinds.filter(other=>other!==k);
  return others.length?`<section class="siblings"><h3>同じ型番のほかの種類</h3><div class="sibling-grid">${others.map(other=>`<button class="tile" data-go="${esc(path(d,l,other))}">
- <div class="ph ${isRegular(other)?'':'dim-photo'}">${img(photo(other,d))}</div><div class="body">${serial(other)}<div class="name">${esc(kindTitle(other))}</div>${badge(other)}</div></button>`).join('')}</div></section>`:'';
+ <div class="ph ${isRegular(other)?'':'dim-photo'}">${img(photo(other,d))}</div><div class="body">${serial(other)}<div class="name">${esc(other.label||kindTitle(other))}</div>${badge(other)}</div></button>`).join('')}</div></section>`:'';
 }
 function detailPrices(k){
  return `<div class="tag">${priceRows(k).map(([label,v])=>{
