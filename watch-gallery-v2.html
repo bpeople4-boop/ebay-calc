@@ -41,6 +41,10 @@ main{padding:28px max(4vw,16px) 64px;max-width:1360px;margin:auto}
 .chip,.badge{display:inline-flex;align-items:center;width:max-content;font-size:12px;border-radius:999px;padding:3px 9px;border:1px solid var(--strong);white-space:nowrap;color:var(--sub)}
 .badge{font-weight:700}
 .b-レギュラー{background:var(--gold);color:var(--bg);border-color:var(--gold)}
+.b-grade{color:#d6ab73;border-color:#997343}
+.bid-tag{border:1px solid #997343;border-radius:12px;padding:12px 14px;margin-bottom:16px;background:var(--card)}
+.bid-tag h3{margin:0 0 8px;color:#d6ab73;font-size:16px}
+.bid-tag .row{margin-bottom:8px}
 .card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:7px 12px}
 .warn{position:absolute;right:8px;bottom:8px;background:#401e1a;color:#ffaaa1;font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px}
 .price{display:grid;grid-template-columns:auto 1fr auto;gap:5px 8px;align-items:center;font-size:13px;border-top:1px solid var(--line);padding-top:8px}
@@ -126,10 +130,13 @@ button:disabled{cursor:default;opacity:.5}
     <h2 style="margin-top:0">状態（カード1枚の扱い）</h2>
     <dl>
       <dt><span class="badge b-レギュラー">レギュラー</span></dt><dd>入札する</dd>
+      <dt><span class="badge b-grade">2軍</span></dt><dd>控えめに入札する（Near MINT の売れた記録が3〜4件）</dd>
+      <dt><span class="badge b-grade">3軍</span></dt><dd>もっと控えめに入札する（売れた記録が1〜2件）</dd>
       <dt><span class="badge b-補欠">補欠</span></dt><dd>登録はしたけど、まだ入札はしない（調査して育てる）</dd>
       <dt><span class="badge b-登録しない">登録しない</span></dt><dd>基準に届かない（記録だけ残す）</dd>
       <dt><span class="badge b-買わない">買わない</span></dt><dd>買わない（復活もしない）</dd>
     </dl>
+    <p class="note">2軍・3軍は状態としては補欠のまま（見える所だけ分けて出す）</p>
     <h2>ラベル（上限の数字の信用度）</h2>
     <dl>
       <dt>自信のある相場</dt><dd>根拠5件以上</dd>
@@ -211,10 +218,17 @@ function colors(k,large=false,d){return arr(k.merged_colors).length?`<div class=
 const REGULAR='レギュラー';
 const ENGLISH_NAMES=['RADO','LONGINES','SEIKO','TAG HEUER','FENDI','GUCCI','HERMÈS','ORIS','DIOR','BVLGARI'];
 const isRegular=k=>k.state===REGULAR;
-const badge=k=>`<span class="badge ${isRegular(k)?'b-レギュラー':''}">${isRegular(k)?'入札する':'入札しない'}</span>`;
+const GRADES=['2軍','3軍'];
+const hasGrade=k=>GRADES.includes(k.grade);
+const isBid=k=>isRegular(k)||hasGrade(k);
+function badge(k){
+ if(isRegular(k))return '<span class="badge b-レギュラー">入札する</span>';
+ if(hasGrade(k))return `<span class="badge b-grade">${esc(k.grade)}</span>`;
+ return '<span class="badge ">入札しない</span>';
+}
 const kindTitle=k=>k.title||k.name||'';
 const serial=k=>present(k.no)?`<span class="serial">No.${esc(k.no)}</span>`:'';
-const reason=k=>[k.state,k.state_desc].filter(Boolean).join('：');
+const reason=k=>[hasGrade(k)?k.grade:k.state,k.state_desc].filter(Boolean).join('：');
 const priceRows=k=>[['Near MINT',k.near_mint],['EXC+5',k.exc5]];
 const CONFIDENCE=['相場なし','不安な相場','少し不安な相場','自信のある相場'];
 function dots(label,decorative=false){
@@ -231,13 +245,14 @@ function card({d,l,m,k},showModel=false){
  const warnings=arr(k.saves).filter(s=>s.card===true).length;
  return `<button class="tile" data-go="${esc(path(d,l,k))}">
   <div class="card-top"><span>${serial(k)}</span>${badge(k)}</div>
-  <div class="ph ${isRegular(k)?'':'dim-photo'}">${img(photo(k,d))}${warnings?`<span class="warn" aria-label="注意 ${warnings}件">⚠ ${warnings}</span>`:''}${k.photo_title_only?titleMark:''}</div>
+  <div class="ph ${isBid(k)?'':'dim-photo'}">${img(photo(k,d))}${warnings?`<span class="warn" aria-label="注意 ${warnings}件">⚠ ${warnings}</span>`:''}${k.photo_title_only?titleMark:''}</div>
   ${colors(k,false,d)}
   <div class="body">
    ${showModel?`<div class="meta">${esc(m.model)}</div>`:''}
    <div class="name">${esc(kindTitle(k))}</div>
    ${k.sub?`<div class="meta">${esc(k.sub)}</div>`:''}
    <div class="price">${priceRows(k).map(([label,v])=>`<span>${label}</span><span>${dots(v?.label||'相場なし')||esc(v?.label)}</span><b class="num">${yen(v?.limit_yen)}</b>`).join('')}</div>
+   ${hasGrade(k)&&k.bid?`<div class="meta">入札上限 NM ${yen(k.bid.nm)}／EXC+5 ${k.bid.exc===null?'入札しない':yen(k.bid.exc)}</div>`:''}
    ${!isRegular(k)&&reason(k)?`<div class="meta">${esc(reason(k))}</div>`:''}
   </div>
  </button>`;
@@ -271,24 +286,26 @@ function lines(d){
  const notices=arr(d.brand_saves);
  M.innerHTML=`${notices.length?`<section class="save brand-save"><ul>${notices.map(x=>`<li><span class="mark" aria-hidden="true">⚠</span><b>${esc(x.title)}</b> ${x.text?`<small>${esc(x.text)}</small>`:''}</li>`).join('')}</ul></section>`:''}
  <div class="grid">${d.lines.map(l=>{
-  const cards=es.filter(e=>e.l===l),bids=regular.filter(e=>e.l===l);
-  const representative=[...bids,...cards].find(({k})=>photo(k,d));
-  const limits=bids.map(({k})=>k.near_mint?.limit_yen).filter(present);
-  return `<button class="tile" data-go="${esc(path(d,l))}"><div class="ph ${bids.length?'':'dim-photo'}">${img(representative?photo(representative.k,d):'')}</div>
-   <div class="body"><div class="name">${esc(l.name)}</div><div class="reg-count">${bids.length?`レギュラー${bids.length}枚`:'レギュラーなし'}</div>
-   <div class="meta">${bids.length?`最高 ${yen(limits.length?Math.max(...limits):null)}`:`種類${cards.length}`}</div></div></button>`;
+  const cards=es.filter(e=>e.l===l),regularCards=regular.filter(e=>e.l===l);
+  const gradeCounts=GRADES.map(grade=>cards.filter(({k})=>k.grade===grade).length);
+  const grades=gradeCounts.some(Boolean)?GRADES.map((grade,i)=>grade+gradeCounts[i]).join('・'):'';
+  const representative=[...regularCards,...cards].find(({k})=>photo(k,d));
+  const limits=regularCards.map(({k})=>k.near_mint?.limit_yen).filter(present);
+  return `<button class="tile" data-go="${esc(path(d,l))}"><div class="ph ${cards.some(({k})=>isBid(k))?'':'dim-photo'}">${img(representative?photo(representative.k,d):'')}</div>
+   <div class="body"><div class="name">${esc(l.name)}</div><div class="reg-count">${regularCards.length?`レギュラー${regularCards.length}枚`:grades||'レギュラーなし'}</div>
+   ${regularCards.length&&grades?`<div class="meta">${grades}</div>`:''}<div class="meta">${regularCards.length?`最高 ${yen(limits.length?Math.max(...limits):null)}`:`種類${cards.length}`}</div></div></button>`;
  }).join('')}</div>${orphanBox(d)}`;
 }
 function kinds(d,l){
  heading(l.name,`${d.brand.name} › 種類`,path(d),'kinds');
- const all=entries(d).filter(e=>e.l===l),visible=all.filter(e=>filter==='all'||isRegular(e.k));
+ const all=entries(d).filter(e=>e.l===l),visible=all.filter(e=>filter==='all'||isBid(e.k));
  const body=order==='sold'
   ?`<div class="grid">${[...visible].sort((a,b)=>(b.k.sold??0)-(a.k.sold??0)).map(e=>card(e,true)).join('')}</div>`
   :l.models.map(m=>{
    const es=visible.filter(e=>e.m===m);
    return es.length?`<section><div class="model-h"><h2>${esc(m.model)}</h2><span class="meta">${m.size?esc(m.size)+'・':''}${es.length}種類</span></div>${checkBox(m.check,true)}<div class="grid">${es.map(e=>card(e)).join('')}</div></section>`:'';
   }).join('');
- const hidden=['補欠','登録しない','買わない'].map(s=>`${s}${all.filter(e=>e.k.state===s).length}枚`).join('・');
+ const hidden=['補欠','登録しない','買わない'].map(s=>`${s}${all.filter(({k})=>k.state===s&&!isBid(k)).length}枚`).join('・');
  M.innerHTML=`<div class="row seg"><div role="group" aria-label="並べ方"><button data-order="reg" aria-pressed="${order==='reg'}">型番ごと</button><button data-order="sold" aria-pressed="${order==='sold'}">売れている順</button></div><div role="group" aria-label="表示する状態"><button data-filter="regular" aria-pressed="${filter==='regular'}">入札するものだけ</button><button data-filter="all" aria-pressed="${filter==='all'}">全部</button></div></div>
  ${arr(l.memo).length?`<details><summary>このラインのメモ（たまに見る）</summary>${l.memo.map(s=>`<p>${esc(s)}</p>`).join('')}</details>`:''}
  ${visible.length?body:'<p class="note">表示する種類がありません。</p>'}
@@ -298,7 +315,7 @@ function kinds(d,l){
 function siblings(d,l,m,k){
  const others=m.kinds.filter(other=>other!==k);
  return others.length?`<section class="siblings"><h3>同じ型番のほかの種類</h3><div class="sibling-grid">${others.map(other=>`<button class="tile" data-go="${esc(path(d,l,other))}">
- <div class="ph ${isRegular(other)?'':'dim-photo'}">${img(photo(other,d))}</div><div class="body">${serial(other)}<div class="name">${esc(other.label||kindTitle(other))}</div>${badge(other)}</div></button>`).join('')}</div></section>`:'';
+ <div class="ph ${isBid(other)?'':'dim-photo'}">${img(photo(other,d))}</div><div class="body">${serial(other)}<div class="name">${esc(other.label||kindTitle(other))}</div>${badge(other)}</div></button>`).join('')}</div></section>`:'';
 }
 function detailPrices(k){
  return `<div class="tag">${priceRows(k).map(([label,v])=>{
@@ -307,6 +324,13 @@ function detailPrices(k){
   return `<div class="r"><div><b>${label}</b><span class="yen">${yen(v?.limit_yen)}</span>${present(v?.sale_usd)?`<div class="sub">販売 約$${num(v.sale_usd)}</div>`:''}</div>
    <div class="sub">${dots(confidence,true)} ${esc(confidence)}${basis?`<div>${basis}</div>`:''}</div></div>`;
  }).join('')}</div>`;
+}
+
+function detailBid(k){
+ if(!hasGrade(k)||!k.bid)return '';
+ return `<section class="bid-tag"><h3>入札上限（${esc(k.grade)}）</h3>
+  <div class="row"><b>Near MINT ${yen(k.bid.nm)}</b><b>EXC+5 ${k.bid.exc===null?'入札しない（売れた記録0件）':yen(k.bid.exc)}</b></div>
+  <small class="note">上の上限はギャラリーの上限。入札するときはこの入札上限から送料を引いた額（上乗せなし・即決しない）</small></section>`;
 }
 
 function detail(d,l,m,k){
@@ -319,12 +343,13 @@ function detail(d,l,m,k){
  ${k.sub?`<p class="meta">${esc(k.sub)}</p>`:''}
  ${!isRegular(k)&&reason(k)?`<p class="meta">${esc(reason(k))}</p>`:''}</div>
  ${detailPrices(k)}
+ ${detailBid(k)}
  ${checkBox(m.check)}
  ${siblings(d,l,m,k)}
  ${saveBox(arr(k.saves).filter(s=>s.card!==false))}
  <div class="links">${terms.filter(([key])=>d.brand[key]).map(([key,base,label,suffix])=>`<a class="btn" href="${base}${encodeURIComponent(d.brand[key]+' '+m.model)}${esc(suffix)}" target="_blank" rel="noreferrer">${label}</a>`).join('')}</div>
  </div></div>
- <details><summary>くわしく（根拠・売れた件数・調査日）</summary>${k.memo?`<p>${esc(k.memo)}</p>`:''}${!arr(k.merged_colors).length&&k.merged_note?`<p>${esc(k.merged_note)}</p>`:''}<p>売れた件数（この種類）：${num(k.sold)}件${d.survey?`　／　調査日：${esc(d.survey)}`:''}</p><p>${[['Near MINT',k.near_mint],['EXC+5',k.exc5]].filter(([,v])=>v).map(([label,v])=>`${label}：相場 $${num(v.usd)}・${num(v.n)}件${v.src?'・'+esc(v.src):''}`).join('　／　')}</p><div class="scroll"><table><thead><tr><th>写真</th><th>落札日</th><th>出どころ</th><th>状態</th><th>本体＋送料</th><th>タイトル</th></tr></thead><tbody>${arr(k.evidence).map(e=>`<tr><td>${e.photo?(isHidden(d,k,e.photo)?'<small class="note">隠した写真</small>':img(identity(e.photo))):''}${e.title_only?titleMark:''}</td><td class="n num">${esc(e.date)}</td><td>${esc(e.src)}</td><td>${esc(e.cond)}</td><td class="n num">$${num(e.usd)}</td><td>${esc(e.title)}${e.title_only?titleMark:''}</td></tr>`).join('')||'<tr><td colspan="6">根拠の落札なし</td></tr>'}</tbody></table></div></details>`;
+ <details><summary>くわしく（根拠・売れた件数・調査日）</summary>${hasGrade(k)&&k.bid?.how?`<p>${esc(k.bid.how)}</p>`:''}${k.memo?`<p>${esc(k.memo)}</p>`:''}${!arr(k.merged_colors).length&&k.merged_note?`<p>${esc(k.merged_note)}</p>`:''}<p>売れた件数（この種類）：${num(k.sold)}件${d.survey?`　／　調査日：${esc(d.survey)}`:''}</p><p>${[['Near MINT',k.near_mint],['EXC+5',k.exc5]].filter(([,v])=>v).map(([label,v])=>`${label}：相場 $${num(v.usd)}・${num(v.n)}件${v.src?'・'+esc(v.src):''}`).join('　／　')}</p><div class="scroll"><table><thead><tr><th>写真</th><th>落札日</th><th>出どころ</th><th>状態</th><th>本体＋送料</th><th>タイトル</th></tr></thead><tbody>${arr(k.evidence).map(e=>`<tr><td>${e.photo?(isHidden(d,k,e.photo)?'<small class="note">隠した写真</small>':img(identity(e.photo))):''}${e.title_only?titleMark:''}</td><td class="n num">${esc(e.date)}</td><td>${esc(e.src)}</td><td>${esc(e.cond)}</td><td class="n num">$${num(e.usd)}</td><td>${esc(e.title)}${e.title_only?titleMark:''}</td></tr>`).join('')||'<tr><td colspan="6">根拠の落札なし</td></tr>'}</tbody></table></div></details>`;
  document.getElementById('photo-add').onclick=()=>document.getElementById('photo-files').click();
  document.getElementById('photo-files').onchange=e=>addPhotos(d,k,[...e.target.files]);
  document.getElementById('photo-delete').onclick=()=>askDelete(d,k.id,currentPhoto.url);
