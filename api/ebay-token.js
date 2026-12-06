@@ -4,7 +4,9 @@ export default async function handler(req, res) {
   const { code, clientId, clientSecret, ruName, grantType, refreshToken } = req.body;
   
   const creds = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
-  const body = grantType === "refresh_token"
+  const body = grantType === "client_credentials"
+    ? new URLSearchParams({ grant_type:"client_credentials", scope:"https://api.ebay.com/oauth/api_scope" })
+    : grantType === "refresh_token"
     ? new URLSearchParams({ grant_type:"refresh_token", refresh_token:refreshToken, scope:"https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly https://api.ebay.com/oauth/api_scope/sell.finances https://api.ebay.com/oauth/api_scope/sell.inventory.readonly" })
     : new URLSearchParams({ grant_type:"authorization_code", code, redirect_uri:ruName });
 
