@@ -234,6 +234,7 @@ const parseSpecPairs = text => {
     const key=entry.slice(0,colon).trim().replace(/^[-・]\s*/,'');
     if(!key || /^https?$/i.test(key)) return [];
     const value=entry.slice(colon+1).trim();
+    if(value===WATCH_SPEC_LOOK_VALUE) return [{key,value,kind:'look'}];
     const blank=!value || /^n\/?a$/i.test(value.replace(/\.$/,'').trimEnd());
     return [{key,value,kind:blank?'blank':marked?'change':'ok'}];
   });
@@ -258,6 +259,7 @@ const WATCH_ITEM_SPEC_FIXED_VALUES = {
 'Seller Warranty': 'No',
 };
 const watchSpecEntry = key => ({ key, kind: WATCH_ITEM_SPEC_FIXED_VALUES.hasOwnProperty(key) ? 'FIXED' : 'AI' });
+const WATCH_SPEC_LOOK_VALUE = '写真を見て入れる';
 const WATCH_ITEM_SPEC_JP = {
   'Brand':'ブランド',
   'Department':'対象（メンズ・レディース）',
@@ -1850,10 +1852,109 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
 
   const hasFinder=HAS_FINDER.has(pType);
   const bOpts=BUNDLE_LIST;
+  const [specOverwritePending,setSpecOverwritePending]=useState(false);
+  const specBuildButtonRef=useRef(null);
+
+  useEffect(()=>{
+    if(!specOverwritePending) return;
+    const cancelOverwrite=e=>{
+      if(specBuildButtonRef.current?.contains(e.target)){
+        if(e.type==='click' || e.type==='focusin') return;
+        if(e.type==='keydown' && (e.key==='Enter' || e.key===' ')) return;
+      }
+      setSpecOverwritePending(false);
+    };
+    const events=['click','focusin','input','keydown'];
+    events.forEach(type=>document.addEventListener(type,cancelOverwrite,true));
+    return ()=>events.forEach(type=>document.removeEventListener(type,cancelOverwrite,true));
+  },[specOverwritePending]);
+
+  const buildWatchSpecText=()=>{
+    const look=WATCH_SPEC_LOOK_VALUE;
+    const watchFunction=wSlotFunction.trim();
+    const decoration=wSlotDecoration.trim();
+    const movement=wMovement.trim();
+    const gender=wGender.trim();
+    const isDiver=watchFunction==="Diver's";
+    const features=[
+      isDiver?'':watchFunction,
+      decoration==='Diamonds'?'Diamond Accent':decoration==='Stones'?'Gemmed':decoration,
+      movement==='Solar'?'Solar Powered':'',
+    ].filter(Boolean).join(', ');
+    const departments=new Map([["Men's",'Men'],["Women's",'Women'],['Unisex','Unisex Adults']]);
+    const movements=new Map([
+      ['Automatic','Mechanical (Automatic)'],['Hand-winding','Mechanical (Manual)'],
+      ['Quartz','Quartz'],['Solar','Quartz'],['Kinetic','Quartz'],['Digital','Quartz'],
+    ]);
+    const caseMaterials=new Map([
+      ['stainless steel','Stainless Steel'],['ceramic','Ceramic'],['titanium','Titanium'],
+    ]);
+    const caseMaterial=caseMaterials.get(wSlotMaterial.trim().toLowerCase());
+    const size=wSlotSize.trim().match(/^(\d+(?:\.\d+)?)(?:\s*mm)?$/i);
+    const water=wSlotWater.trim().match(/^(\d+)\s*m$/i);
+    const decade=wModifierYear.trim().match(/^(\d{4})'?s$/i);
+    const decadeStart=decade?Number(decade[1]):0;
+    let year=look;
+    if(wModifier==='vintageYear'){
+      if(decadeStart===1900 || decadeStart===1910) year='Pre-1920';
+      else if(decadeStart>=1920 && decadeStart<=2000 && decadeStart%10===0){
+        year=`${decadeStart}-${decadeStart+9}`;
+      }
+    }
+    const hasBox=wBundles.includes('Box') || wAccessories.includes('Box');
+    const hasPapers=wBundles.includes('Warranty Card / Papers') || wAccessories.includes('Papers');
+    const isVintage=['vintage','vintageYear','rareVintage'].includes(wModifier);
+
+    return [
+      ['Brand',brand.trim() || look],
+      ['Department',departments.get(gender) || look],
+      ['Type','Wristwatch'],
+      ['Reference Number',wRefNumber.trim()],
+      ['Customized','No'],
+      ['Style',isDiver?'Diver':look],
+      ['Model',model.trim() || look],
+      ['Features',features],
+      ['Movement',movements.get(movement) || look],
+      ['Dial Color',wSlotDial.trim().replace(/\s+Dial$/i,'').trim() || look],
+      ['Band Color',look],
+      ['Bezel Color',look],
+      ['Case Color',look],
+      ['Case Size',size?`${size[1]} mm`:look],
+      ['Band Material',look],
+      ['Display',movement==='Digital'?'Digital':'Analog'],
+      ['Case Material',caseMaterial || look],
+      ['Water Resistance',water?`${water[1]} m (${Number(water[1])/10} ATM)`:''],
+      ['Year Manufactured',year],
+      ['With Original Box/Packaging',hasBox?'Yes':'No'],
+      ['With Papers',hasPapers?'Yes':'No'],
+      ['Indices',look],
+      ['Vintage',isVintage?'Yes':''],
+      ['With Manual/Booklet',wBundles.includes('Manual')?'Yes':'No'],
+      ['Seller Warranty','No'],
+      ['With Service Records','No'],
+      ['Handmade','No'],
+      ['Unit Quantity','1'],
+      ['Unit Type','Unit'],
+    ].filter(([,value])=>value).map(([key,value])=>`${key}: ${value}`).join('\n');
+  };
+
+  const handleBuildWatchSpecs=()=>{
+    if(specPasteText && !specOverwritePending){
+      setSpecOverwritePending(true);
+      return;
+    }
+    setSpecOverwritePending(false);
+    specPasteVersion.current++;
+    scrollToNextSpec.current=false;
+    setSpecPasteText(buildWatchSpecText());
+    setSpecChecked({});
+  };
+
   const specPairs=parseSpecPairs(specPasteText);
-  const specTsv=specPairs.map(p=>`${p.key}\t${p.value}`).join('\n');
+  const specTsv=specPairs.map(p=>`${p.key}\t${p.kind==='look'?'':p.value}`).join('\n');
   const isSpecChecked=i=>specChecked[i]===true;
   const remainingSpecs=specPairs.filter((_,i)=>!isSpecChecked(i));
+  const remainingLook=remainingSpecs.filter(p=>p.kind==='look').length;
   const remainingChanges=remainingSpecs.filter(p=>p.kind==='change').length;
   const remainingBlanks=remainingSpecs.filter(p=>p.kind==='blank').length;
   const nextSpecIndex=specPairs.findIndex((_,i)=>!isSpecChecked(i));
@@ -1874,7 +1975,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const handleSpecRowClick=async (p,i)=>{
     const version=specPasteVersion.current;
     try {
-      if(p.kind!=='blank'){
+      if(p.kind!=='blank' && p.kind!=='look'){
         if(navigator.clipboard?.writeText){
           await copyText(p.value);
         } else {
@@ -1906,9 +2007,14 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       <button className="btn bblu bsm" onClick={handleChatItemSpecifics}>
         ChatGPTで確認
       </button>
+      <button type="button" className="btn bblu bsm" style={{marginLeft:6}} ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
+        アプリの入力から作る
+      </button>
+      {specOverwritePending&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>もう一度押すと、今の内容を上書きします</div>}
+      <div className="note">タイトルの入力を変えたら押し直す（済みは消える）</div>
       <textarea
         value={specPasteText}
-        onChange={e=>{setSpecPasteText(e.target.value);setSpecChecked({});}}
+        onChange={e=>{setSpecOverwritePending(false);setSpecPasteText(e.target.value);setSpecChecked({});}}
         placeholder="ChatGPTの返答をコードブロックごと貼り付け"
         style={{marginTop:10,minHeight:120,resize:'vertical'}}
       />
@@ -1916,7 +2022,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       {specPairs.length>0&&(
         <>
           <div className="note" style={{marginTop:4}}>
-            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
+            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
             <button type="button" className="btn bblu bsm" aria-expanded={specExpanded} onClick={()=>setSpecExpanded(prev=>!prev)}>
@@ -1951,7 +2057,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
                         <strong>{p.key}</strong>
                         {translation&&<span style={{display:'block',fontSize:12,opacity:0.7}}>{translation}</span>}
                       </span>
-                      <span>
+                      <span style={p.kind==='look'?{color:'var(--acc, #f5a623)'}:undefined}>
                         {p.kind==='blank'?<>空欄にする{p.value&&<small style={{marginLeft:6,fontSize:12}}>{p.value}</small>}</>:p.value}
                       </span>
                     </button>
