@@ -215,21 +215,29 @@ const normalizeMm = v => {
   const t = String(v ?? '').trim();
   return /^\d+(\.\d+)?$/.test(t) ? `${t}mm` : t;
 };
-const parseSpecPairs = text => String(text||'')
-  .replace(/\u0060{3}/g,'\n')
-  .split(/\r?\n/)
-  .map(line=>line.trim())
-  .filter(line=>line && line.includes(':'))
-  .map(line=>{
-    const idx = line.indexOf(':');
-    const flagged = line.startsWith('*');
-    return {
-      key: line.slice(0,idx).trim().replace(/^[-*・]\s*/,''),
-      value: line.slice(idx+1).trim(),
-      flagged
-    };
-  })
-  .filter(p => p.key && p.value && !/^https?$/i.test(p.key));
+const parseSpecPairs = text => {
+  let source=String(text||'');
+  const fence='\u0060'.repeat(3);
+  const start=source.indexOf(fence);
+  if(start!==-1){
+    const end=source.indexOf(fence,start+fence.length);
+    if(end===-1) return [];
+    source=source.slice(start+fence.length,end);
+  }
+  return source.split(/\r?\n/).flatMap(line=>{
+    let entry=line.trim().replace(/^[-・]\s*/,'');
+    const marked=/^(?:＊|\*(?!\*))/.test(entry);
+    if(marked) entry=entry.slice(1).trimStart();
+    entry=entry.replace(/^\*\*(.*?)\*\*(?=\s*:|$|\s)/,'$1');
+    const colon=entry.indexOf(':');
+    if(colon===-1) return [];
+    const key=entry.slice(0,colon).trim().replace(/^[-・]\s*/,'');
+    if(!key || /^https?$/i.test(key)) return [];
+    const value=entry.slice(colon+1).trim();
+    const blank=!value || /^n\/?a$/i.test(value.replace(/\.$/,'').trimEnd());
+    return [{key,value,kind:blank?'blank':marked?'change':'ok'}];
+  });
+};
 const WATCH_MOVEMENTS = ['Quartz','Automatic','Hand-winding','Solar','Kinetic','Digital'];
 const WATCH_GENDERS = ["Men's","Women's",'Unisex'];
 const WATCH_ACCESSORIES = ['Box','Case','Papers','New Belt','Chain'];
@@ -250,6 +258,56 @@ const WATCH_ITEM_SPEC_FIXED_VALUES = {
 'Seller Warranty': 'No',
 };
 const watchSpecEntry = key => ({ key, kind: WATCH_ITEM_SPEC_FIXED_VALUES.hasOwnProperty(key) ? 'FIXED' : 'AI' });
+const WATCH_ITEM_SPEC_JP = {
+  'Brand':'ブランド',
+  'Department':'対象（メンズ・レディース）',
+  'Type':'種類',
+  'Reference Number':'型番',
+  'Customized':'カスタムの有無',
+  'Style':'スタイル',
+  'Model':'モデル名',
+  'Features':'機能・特徴',
+  'Movement':'ムーブメント（駆動方式）',
+  'Dial Color':'文字盤の色',
+  'Band Color':'ベルトの色',
+  'Bezel Color':'ベゼルの色',
+  'Case Color':'ケースの色',
+  'Band Material':'ベルトの素材',
+  'Display':'表示（アナログ・デジタル）',
+  'Case Material':'ケースの素材',
+  'Water Resistance':'防水性能',
+  'Year Manufactured':'製造年',
+  'With Original Box/Packaging':'元箱の有無',
+  'With Papers':'保証書・書類の有無',
+  'Indices':'インデックス（文字盤の目盛り）',
+  'UPC':'商品バーコード',
+  'Case Size':'ケースの大きさ',
+  'Watch Shape':'時計の形',
+  'Number of Jewels':'石数',
+  'Band/Strap':'ベルトの種類（ブレス・革など）',
+  'Country of Origin':'製造国',
+  'Dial Pattern':'文字盤の模様',
+  'Caseback':'裏ぶたの種類',
+  'Bezel Type':'ベゼルの種類',
+  'Vintage':'ヴィンテージかどうか',
+  'Band Width':'ベルト幅',
+  'Lug Width':'ラグ幅（ベルト付け根の幅）',
+  'Theme':'テーマ',
+  'Case Finish':'ケースの仕上げ',
+  'With Manual/Booklet':'説明書の有無',
+  'Seller Warranty':'出品者の保証',
+  'With Service Records':'点検・修理記録の有無',
+  'Handmade':'手作りかどうか',
+  'Case Thickness':'ケースの厚さ',
+  'Manufacturer Warranty':'メーカー保証',
+  'Escapement Type':'脱進機の種類',
+  'Max Wrist Size':'最大の手首周り',
+  'Closure':'留め具の種類',
+  'Handedness':'右腕用・左腕用',
+  'California Prop 65 Warning':'カリフォルニア州の警告表示',
+  'Unit Quantity':'数量',
+  'Unit Type':'数量の単位',
+};
 const WATCH_ITEM_SPEC_ORDER = [
 'Brand','Department','Type','Reference Number','Customized','Style','Model','Features','Movement',
 'Dial Color','Band Color','Bezel Color','Case Color','Band Material','Display','Case Material',
@@ -1199,6 +1257,10 @@ function App() {
   const [apiKeyInput,setApiKeyInput]=useState(localStorage.getItem(API_KEY_STORAGE_KEY) || '');
   const [specPasteText,setSpecPasteText]=useState('');
   const [specChecked,setSpecChecked]=useState({});
+  const [specExpanded,setSpecExpanded]=useState(true);
+  const nextSpecRef=useRef(null);
+  const scrollToNextSpec=useRef(false);
+  const specPasteVersion=useRef(0);
   const [specCopied,setSpecCopied]=useState('');
 
   const [photos,setPhotos]=useState([]);
@@ -1790,8 +1852,49 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const bOpts=BUNDLE_LIST;
   const specPairs=parseSpecPairs(specPasteText);
   const specTsv=specPairs.map(p=>`${p.key}\t${p.value}`).join('\n');
-  const flaggedSpecs=specPairs.filter(p=>p.flagged);
-  const checkedFlaggedCount=flaggedSpecs.filter(p=>specChecked[p.key]).length;
+  const isSpecChecked=i=>specChecked[i]===true;
+  const remainingSpecs=specPairs.filter((_,i)=>!isSpecChecked(i));
+  const remainingChanges=remainingSpecs.filter(p=>p.kind==='change').length;
+  const remainingBlanks=remainingSpecs.filter(p=>p.kind==='blank').length;
+  const nextSpecIndex=specPairs.findIndex((_,i)=>!isSpecChecked(i));
+
+  useEffect(()=>{
+    specPasteVersion.current++;
+  },[specPasteText]);
+  useEffect(()=>{
+    if(!scrollToNextSpec.current) return;
+    scrollToNextSpec.current=false;
+    nextSpecRef.current?.scrollIntoView({behavior:'smooth',block:'nearest'});
+  },[specChecked]);
+
+  const markSpecChecked=(i)=>{
+    scrollToNextSpec.current=true;
+    setSpecChecked(prev=>({...prev,[i]:true}));
+  };
+  const handleSpecRowClick=async (p,i)=>{
+    const version=specPasteVersion.current;
+    try {
+      if(p.kind!=='blank'){
+        if(navigator.clipboard?.writeText){
+          await copyText(p.value);
+        } else {
+          const textarea=document.createElement('textarea');
+          textarea.value=p.value;
+          textarea.style.cssText='position:fixed;opacity:0';
+          document.body.appendChild(textarea);
+          try {
+            textarea.select();
+            if(!document.execCommand('copy')) return;
+          } finally {
+            textarea.remove();
+          }
+        }
+      }
+    } catch {
+      return;
+    }
+    if(version===specPasteVersion.current && !isSpecChecked(i)) markSpecChecked(i);
+  };
   const handleSpecCopy=(kind,text)=>{
     copyText(text).then(()=>{
       setSpecCopied(kind);
@@ -1810,37 +1913,53 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
         style={{marginTop:10,minHeight:120,resize:'vertical'}}
       />
       <div className="note" style={{marginTop:6}}>{specPairs.length}項目を認識しました</div>
-      {flaggedSpecs.length>0&&(
-        <div className="note" style={{marginTop:4,color:checkedFlaggedCount===flaggedSpecs.length?'var(--acc)':'var(--danger, #ff6b6b)'}}>
-          {checkedFlaggedCount===flaggedSpecs.length ? '要対応 完了' : `要対応 ${flaggedSpecs.length}件中 ${checkedFlaggedCount}件`}
-        </div>
-      )}
       {specPairs.length>0&&(
         <>
-          <div style={{maxHeight:240,overflow:'auto',marginTop:6,border:'1px solid var(--line)',borderRadius:6}}>
-            {specPairs.map((p,i)=>{
-              const checked=!!specChecked[p.key];
-              const itemStyle={
-                wordBreak:'break-word',
-                color:p.flagged&&!checked?'var(--danger, #ff6b6b)':'inherit',
-                textDecoration:checked?'line-through':'none',
-                opacity:checked?0.5:1
-              };
-              return (
-              <div key={`${p.key}-${i}`} style={{display:'grid',gridTemplateColumns:'24px minmax(100px,1fr) minmax(120px,1.4fr) 32px',gap:6,alignItems:'center',padding:'6px 8px',borderBottom:i<specPairs.length-1?'1px solid var(--line)':'none',fontSize:11}}>
-                <input type="checkbox" checked={checked} onChange={()=>setSpecChecked(prev=>({...prev,[p.key]:!prev[p.key]}))} />
-                <strong style={itemStyle}>{p.key}</strong>
-                <span style={itemStyle}>{p.value}</span>
-                <button type="button" className={`spec-copy-btn ${specCopied===`value-${i}`?'done':''}`} onClick={()=>handleSpecCopy(`value-${i}`,p.value)} title="値をコピー">{specCopied===`value-${i}`?'✓':'⧉'}</button>
-              </div>
-              );
-            })}
+          <div className="note" style={{marginTop:4}}>
+            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
+            <button type="button" className="btn bblu bsm" aria-expanded={specExpanded} onClick={()=>setSpecExpanded(prev=>!prev)}>
+              {specExpanded?'たたむ':'ひらく'}
+            </button>
             <button className="btn bblu bsm" onClick={()=>handleSpecCopy('tsv',specTsv)}>
               {specCopied==='tsv'?'✓ コピー済み':'TSVコピー'}
             </button>
           </div>
+          {specExpanded&&(
+            <div style={{marginTop:6,border:'1px solid var(--line)',borderRadius:6}}>
+              {specPairs.map((p,i)=>{
+                const checked=isSpecChecked(i);
+                const next=i===nextSpecIndex;
+                const translation=Object.hasOwn(WATCH_ITEM_SPEC_JP,p.key) ? WATCH_ITEM_SPEC_JP[p.key] : '';
+                return (
+                  <div key={i} ref={next?nextSpecRef:null} onClick={()=>handleSpecRowClick(p,i)}
+                    style={{display:'grid',gridTemplateColumns:'24px minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',padding:'6px 8px',
+                      borderBottom:i<specPairs.length-1?'1px solid var(--line)':'none',borderLeft:`4px solid ${next?'var(--acc)':'transparent'}`,cursor:'pointer'}}>
+                    <input type="checkbox" aria-label={`${p.key}（${i+1}行目）`} checked={checked}
+                      onClick={e=>e.stopPropagation()}
+                      onChange={e=>{
+                        if(e.target.checked) markSpecChecked(i);
+                        else setSpecChecked(prev=>({...prev,[i]:false}));
+                      }} />
+                    <button type="button"
+                      style={{gridColumn:'span 2',display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',
+                        padding:0,border:0,background:'transparent',textAlign:'left',cursor:'pointer',overflowWrap:'anywhere',fontSize:14,
+                        color:p.kind==='change'?'var(--danger, #ff6b6b)':p.kind==='blank'?'var(--muted, #888)':'inherit',
+                        textDecoration:checked?'line-through':'none',opacity:checked?0.5:1}}>
+                      <span>
+                        <strong>{p.key}</strong>
+                        {translation&&<span style={{display:'block',fontSize:12,opacity:0.7}}>{translation}</span>}
+                      </span>
+                      <span>
+                        {p.kind==='blank'?<>空欄にする{p.value&&<small style={{marginLeft:6,fontSize:12}}>{p.value}</small>}</>:p.value}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
     </div>
