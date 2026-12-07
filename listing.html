@@ -1205,14 +1205,6 @@ function App() {
   const [promptCopied,setPromptCopied]=useState(false);
   const [promptCopyError,setPromptCopyError]=useState(false);
   const sold=soldText.trim();
-  let isSoldUrl=false;
-  if(sold.startsWith('https://') || sold.startsWith('http://')){
-    try {
-      isSoldUrl=!/\s/.test(sold) && new URL(sold).hostname.includes('ebay.');
-    } catch {
-      // URLとして解析できない入力はページの文として扱う。
-    }
-  }
   const [finalTitleInput,setFinalTitleInput]=useState('');
   const [specials,setSpecials]=useState([]);
   const [readExtras,setReadExtras]=useState([]);
@@ -1524,12 +1516,7 @@ function App() {
     if(!sold){ setSoldErr(true); return; }
     setSoldErr(false);
     const title=titleCandidates[0] || '';
-    const soldInstructions=isSoldUrl
-      ? `末尾の【Sold検索結果】は、eBayのSold検索結果ページのURLです。
-このURLを開いて、実際に売れた商品のタイトルをできるだけ多く（表示されているぶんは全部）読み取って分析し、下記のタイトル候補と照合したうえで
-最適なタイトルを1つ提案してください。
-URLを開けなかった・売れた商品が読み取れなかったときは、推測でタイトルを作らず、開けなかったことだけを伝えてください。`
-      : `末尾の【Sold検索結果】は、eBayのSold検索結果ページをそのままコピーしたテキストです。
+    const soldInstructions=`末尾の【Sold検索結果】は、eBayのSold検索結果ページをそのままコピーしたテキストです。
 ナビゲーション・フィルター・価格・送料・Watchers数などのノイズが大量に混ざっているので、
 実際に売れた商品タイトルの行だけを拾って分析し、下記のタイトル候補と照合したうえで
 最適なタイトルを1つ提案してください。`;
@@ -1613,10 +1600,6 @@ ${title}
 【Sold検索結果】
 ${sold}`;
     const chatText=isWatch ? watchText : cameraText;
-    if(isSoldUrl){
-      openChatGPT(chatText);
-      return;
-    }
 
     // ポップアップがブロックされないよう、コピーとタブを開く処理をクリック内で同期的に行う。
     let textarea;
@@ -2127,22 +2110,22 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       })}
       {titleCandidates[0]&&!titleCandidates[0].startsWith('Error:')&&!titleCandidates[0].startsWith('Brand and ')&&(
         <>
-          <label className="input-label" htmlFor="sold-text" style={{display:'block'}}>Sold検索結果のURL、またはページ全体を貼り付け（URLがおすすめ）</label>
+          <label className="input-label" htmlFor="sold-text" style={{display:'block'}}>Sold検索結果を貼り付け（eBayのSold画面でCtrl+A → Ctrl+C）</label>
           <textarea
             id="sold-text"
             rows={6}
             value={soldText}
             onChange={e=>{setSoldText(e.target.value);setSoldErr(false);setPromptCopyError(false);}}
-            placeholder="eBayのSold検索結果ページのURL（アドレスバーの文字）を貼る。ページ全体（Ctrl+A → Ctrl+C）でもOK"
+            placeholder="eBayのSold検索結果ページを全選択してコピーし、ここに貼り付けてください"
           />
           <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginTop:4}}>
             <span style={{fontSize:11,color:'var(--mut)'}}>{soldText.length}文字</span>
             <button className="btn bsec bsm" onClick={()=>{setSoldText('');setSoldErr(false);setPromptCopyError(false);}}>クリア</button>
           </div>
-          {soldErr&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>⚠ Sold検索結果のURLかページを貼り付けてください</div>}
-          {!isSoldUrl&&soldText.length>30000&&<div style={{fontSize:11,color:'var(--acc)',marginTop:4}}>文字数が多いためChatGPT側で切られる可能性があります</div>}
+          {soldErr&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>⚠ Sold検索結果を貼り付けてください</div>}
+          {soldText.length>30000&&<div style={{fontSize:11,color:'var(--acc)',marginTop:4}}>文字数が多いためChatGPT側で切られる可能性があります</div>}
           <button className="btn bblu bfull" onClick={handleConsultChatGPT} style={{marginTop:8}}>
-            {isSoldUrl?'ChatGPTを開く（URLで相談）':promptCopied?'コピーしました！ChatGPTでCtrl+V':'プロンプトをコピーしてChatGPTを開く'}
+            {promptCopied?'コピーしました！ChatGPTでCtrl+V':'プロンプトをコピーしてChatGPTを開く'}
           </button>
           {promptCopyError&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>コピーに失敗しました。もう一度押してください</div>}
         </>
