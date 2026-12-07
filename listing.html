@@ -1203,6 +1203,16 @@ function App() {
   const [soldText,setSoldText]=useState('');
   const [soldErr,setSoldErr]=useState(false);
   const [promptCopied,setPromptCopied]=useState(false);
+  const [promptCopyError,setPromptCopyError]=useState(false);
+  const sold=soldText.trim();
+  let isSoldUrl=false;
+  if(sold.startsWith('https://') || sold.startsWith('http://')){
+    try {
+      isSoldUrl=!/\s/.test(sold) && new URL(sold).hostname.includes('ebay.');
+    } catch {
+      // URLとして解析できない入力はページの文として扱う。
+    }
+  }
   const [finalTitleInput,setFinalTitleInput]=useState('');
   const [specials,setSpecials]=useState([]);
   const [readExtras,setReadExtras]=useState([]);
@@ -1473,6 +1483,8 @@ function App() {
       ? buildWatchTitleAuto({wReadOn,cond,brand,model,wModifier,wModifierYear,wRefNumber,wFeature,wSlotSize,wSlotDial,wSlotWater,wSlotMaterial,wSlotFunction,wSlotDecoration,wMovement,wGender,wAccessories})
       : buildTitleAuto({cond,specials,withItems,color,snType,snValue,brand,model});
     setTitleCandidates([title]);
+    setEbayTitle('');
+    setFinalTitleConfirmed(false);
   };
 
   const copyText=text=>{
@@ -1508,17 +1520,23 @@ function App() {
   };
 
   const handleConsultChatGPT=()=>{
-    const sold=soldText.trim();
+    setPromptCopyError(false);
     if(!sold){ setSoldErr(true); return; }
     setSoldErr(false);
     const title=titleCandidates[0] || '';
+    const soldInstructions=isSoldUrl
+      ? `末尾の【Sold検索結果】は、eBayのSold検索結果ページのURLです。
+このURLを開いて、実際に売れた商品のタイトルをできるだけ多く（表示されているぶんは全部）読み取って分析し、下記のタイトル候補と照合したうえで
+最適なタイトルを1つ提案してください。
+URLを開けなかった・売れた商品が読み取れなかったときは、推測でタイトルを作らず、開けなかったことだけを伝えてください。`
+      : `末尾の【Sold検索結果】は、eBayのSold検索結果ページをそのままコピーしたテキストです。
+ナビゲーション・フィルター・価格・送料・Watchers数などのノイズが大量に混ざっているので、
+実際に売れた商品タイトルの行だけを拾って分析し、下記のタイトル候補と照合したうえで
+最適なタイトルを1つ提案してください。`;
     const cameraText=`【指示】
 あなたはeBayでカメラ・レンズを日本から海外に販売するセラーのタイトル最適化アシスタントです。
 
-末尾の【Sold検索結果】は、eBayのSold検索結果ページをそのままコピーしたテキストです。
-ナビゲーション・フィルター・価格・送料・Watchers数などのノイズが大量に混ざっているので、
-実際に売れた商品タイトルの行だけを拾って分析し、下記のタイトル候補と照合したうえで
-最適なタイトルを1つ提案してください。
+${soldInstructions}
 スポンサー表示・広告・「関連する検索」など、対象商品と無関係な行は無視してください。
 
 タイトルルール：
@@ -1557,10 +1575,7 @@ ${sold}`;
     const watchText=`【指示】
 あなたはeBayで腕時計を日本から海外に販売するセラーのタイトル最適化アシスタントです。
 
-末尾の【Sold検索結果】は、eBayのSold検索結果ページをそのままコピーしたテキストです。
-ナビゲーション・フィルター・価格・送料・Watchers数などのノイズが大量に混ざっているので、
-実際に売れた商品タイトルの行だけを拾って分析し、下記のタイトル候補と照合したうえで
-最適なタイトルを1つ提案してください。
+${soldInstructions}
 スポンサー表示・広告・「関連する検索」など、対象商品と無関係な行は無視してください。
 
 タイトルルール：
@@ -1598,10 +1613,31 @@ ${title}
 【Sold検索結果】
 ${sold}`;
     const chatText=isWatch ? watchText : cameraText;
-    // 重要：コピーとタブオープンは必ず同じクリックハンドラ内で同期的に呼ぶこと。
-    // copyText(...).then(()=>window.open(...)) と書くとポップアップブロッカーに弾かれるか、
-    // ChatGPTタブにフォーカスが移って navigator.clipboard.writeText が失敗する。
-    copyText(chatText);
+    if(isSoldUrl){
+      openChatGPT(chatText);
+      return;
+    }
+
+    // ポップアップがブロックされないよう、コピーとタブを開く処理をクリック内で同期的に行う。
+    let textarea;
+    let copied=false;
+    try {
+      textarea=document.createElement('textarea');
+      textarea.readOnly=true;
+      textarea.style.cssText='position:fixed;top:0;left:0;opacity:0';
+      textarea.value=chatText;
+      document.body.appendChild(textarea);
+      textarea.select();
+      copied=document.execCommand('copy')===true;
+    } catch {
+      copied=false;
+    } finally {
+      textarea?.remove();
+    }
+    if(!copied){
+      setPromptCopyError(true);
+      return;
+    }
     window.open('https://chatgpt.com/','_blank','noopener');
     setPromptCopied(true);
     setTimeout(()=>setPromptCopied(false),2500);
@@ -1624,7 +1660,7 @@ ${sold}`;
       ...extras.map((x,i)=>x.jp.trim() ? `Extra ${i+1}: ${x.jp.trim()}` : '').filter(Boolean),
     ];
     const chatText = `あなたはeBayでカメラ・レンズを日本から海外に販売するセラーのアシスタントです。
-出品商品：${ebayTitle || titleCandidates[0] || '（未設定）'}
+出品商品：${finalTitleInput.trim() || ebayTitle || titleCandidates[0] || '（未設定）'}
 
 以下の入力内容に応じて対応してください。
 
@@ -1651,7 +1687,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const handleChatFunctional = extras => {
     const inputs = extras.filter(x=>!x.presetLabel).map((x,i)=>x.jp.trim() ? `Extra ${i+1}: ${x.jp.trim()}` : '').filter(Boolean);
     const chatText = `あなたはeBayで${isWatch ? 'カメラ・レンズ・腕時計' : 'カメラ・レンズ'}を日本から海外に販売するセラーのアシスタントです。
-出品商品：${ebayTitle || titleCandidates[0] || '（未設定）'}
+出品商品：${finalTitleInput.trim() || ebayTitle || titleCandidates[0] || '（未設定）'}
 
 以下の入力内容に応じて対応してください。
 
@@ -1677,7 +1713,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
 
   const handleChatItemSpecifics = () => {
     const chatText = `あなたはeBayで腕時計を日本から海外に販売するセラーのアシスタントです。
-出品商品：${ebayTitle || titleCandidates[0] || '（未設定）'}
+出品商品：${finalTitleInput.trim() || ebayTitle || titleCandidates[0] || '（未設定）'}
 
 これから、①実物の写真、②eBayのSuggested item specifics画面のスクリーンショットを貼ります。
 
@@ -1747,7 +1783,7 @@ Case Size: 42mm
   const handleChatAppearance = extras => {
     const inputs = extras.filter(x=>!x.presetLabel).map((x,i)=>x.jp.trim() ? `Extra ${i+1}: ${x.jp.trim()}` : '').filter(Boolean);
     const chatText = `あなたはeBayで${isWatch ? 'カメラ・レンズ・腕時計' : 'カメラ・レンズ'}を日本から海外に販売するセラーのアシスタントです。
-出品商品：${ebayTitle || titleCandidates[0] || '（未設定）'}
+出品商品：${finalTitleInput.trim() || ebayTitle || titleCandidates[0] || '（未設定）'}
 
 以下の入力内容に応じて対応してください。
 ■ 症状が明確に書かれている場合
@@ -1781,7 +1817,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const handleChatRead = extras => {
     const inputs = extras.map((x,i)=>x.jp.trim() ? `Extra ${i+1}: ${x.jp.trim()}` : '').filter(Boolean);
     const chatText = `あなたはeBayで${isWatch ? '腕時計' : 'カメラ・レンズ'}を日本から海外に販売するセラーのアシスタントです。
-出品商品：${ebayTitle || titleCandidates[0] || '（未設定）'}
+出品商品：${finalTitleInput.trim() || ebayTitle || titleCandidates[0] || '（未設定）'}
 
 以下の入力内容に応じて対応してください。
 ■ 症状が明確に書かれている場合
@@ -1809,8 +1845,8 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     setGenBusy(true); setRtab('html');
     try{
       setHtml(isWatch
-        ? genWatchHTML({wReadOn,wReadExtras,title:ebayTitle,cond,model,wRefNumber,wSerial,wCaseChoice,wCaseExtras,wCrystalExtras,wCrystalOn,wBeltChoice,wBeltExtras,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount})
-        : genHTML({title:ebayTitle,pType,cond,condFree,serialBody,serialLens,hasLensSerial,appChoice,appExtras,lensOp,finOp,funcDef,funcCus,lensExtras,finExtras,funcExtras,bundles,noCharger,lensOpen,finderOpen,readOn:specials.includes('READ'),readExtras}));
+        ? genWatchHTML({wReadOn,wReadExtras,title:(finalTitleInput.trim() || ebayTitle),cond,model,wRefNumber,wSerial,wCaseChoice,wCaseExtras,wCrystalExtras,wCrystalOn,wBeltChoice,wBeltExtras,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount})
+        : genHTML({title:(finalTitleInput.trim() || ebayTitle),pType,cond,condFree,serialBody,serialLens,hasLensSerial,appChoice,appExtras,lensOp,finOp,funcDef,funcCus,lensExtras,finExtras,funcExtras,bundles,noCharger,lensOpen,finderOpen,readOn:specials.includes('READ'),readExtras}));
     }finally{setGenBusy(false);}
   };
 
@@ -2091,23 +2127,24 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       })}
       {titleCandidates[0]&&!titleCandidates[0].startsWith('Error:')&&!titleCandidates[0].startsWith('Brand and ')&&(
         <>
-          <label className="input-label" htmlFor="sold-text" style={{display:'block'}}>Sold検索結果を貼り付け（eBayのSold画面でCtrl+A → Ctrl+C）</label>
+          <label className="input-label" htmlFor="sold-text" style={{display:'block'}}>Sold検索結果のURL、またはページ全体を貼り付け（URLがおすすめ）</label>
           <textarea
             id="sold-text"
             rows={6}
             value={soldText}
-            onChange={e=>{setSoldText(e.target.value);setSoldErr(false);}}
-            placeholder="eBayのSold検索結果ページを全選択してコピーし、ここに貼り付けてください"
+            onChange={e=>{setSoldText(e.target.value);setSoldErr(false);setPromptCopyError(false);}}
+            placeholder="eBayのSold検索結果ページのURL（アドレスバーの文字）を貼る。ページ全体（Ctrl+A → Ctrl+C）でもOK"
           />
           <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginTop:4}}>
             <span style={{fontSize:11,color:'var(--mut)'}}>{soldText.length}文字</span>
-            <button className="btn bsec bsm" onClick={()=>{setSoldText('');setSoldErr(false);}}>クリア</button>
+            <button className="btn bsec bsm" onClick={()=>{setSoldText('');setSoldErr(false);setPromptCopyError(false);}}>クリア</button>
           </div>
-          {soldErr&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>⚠ Sold検索結果を貼り付けてください</div>}
-          {soldText.length>30000&&<div style={{fontSize:11,color:'var(--acc)',marginTop:4}}>文字数が多いためChatGPT側で切られる可能性があります</div>}
+          {soldErr&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>⚠ Sold検索結果のURLかページを貼り付けてください</div>}
+          {!isSoldUrl&&soldText.length>30000&&<div style={{fontSize:11,color:'var(--acc)',marginTop:4}}>文字数が多いためChatGPT側で切られる可能性があります</div>}
           <button className="btn bblu bfull" onClick={handleConsultChatGPT} style={{marginTop:8}}>
-            {promptCopied?'コピーしました！ChatGPTでCtrl+V':'プロンプトをコピーしてChatGPTを開く'}
+            {isSoldUrl?'ChatGPTを開く（URLで相談）':promptCopied?'コピーしました！ChatGPTでCtrl+V':'プロンプトをコピーしてChatGPTを開く'}
           </button>
+          {promptCopyError&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>コピーに失敗しました。もう一度押してください</div>}
         </>
       )}
     </div>
