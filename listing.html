@@ -215,16 +215,18 @@ const normalizeMm = v => {
   const t = String(v ?? '').trim();
   return /^\d+(\.\d+)?$/.test(t) ? `${t}mm` : t;
 };
-const parseSpecPairs = text => {
+const parseSpecPairsWithLines = text => {
   let source=String(text||'');
+  let firstLineIndex=0;
   const fence='\u0060'.repeat(3);
   const start=source.indexOf(fence);
   if(start!==-1){
     const end=source.indexOf(fence,start+fence.length);
     if(end===-1) return [];
+    firstLineIndex=source.slice(0,start).split(/\r?\n/).length-1;
     source=source.slice(start+fence.length,end);
   }
-  return source.split(/\r?\n/).flatMap(line=>{
+  return source.split(/\r?\n/).flatMap((line,index)=>{
     let entry=line.trim().replace(/^[-・]\s*/,'');
     const marked=/^(?:＊|\*(?!\*))/.test(entry);
     if(marked) entry=entry.slice(1).trimStart();
@@ -234,11 +236,44 @@ const parseSpecPairs = text => {
     const key=entry.slice(0,colon).trim().replace(/^[-・]\s*/,'');
     if(!key || /^https?$/i.test(key)) return [];
     const value=entry.slice(colon+1).trim();
-    if(value===WATCH_SPEC_LOOK_VALUE) return [{key,value,kind:'look'}];
+    const lineIndex=firstLineIndex+index;
+    if(value===WATCH_SPEC_LOOK_VALUE) return [{key,value,kind:'look',lineIndex}];
     const blank=!value || /^n\/?a$/i.test(value.replace(/\.$/,'').trimEnd());
-    return [{key,value,kind:blank?'blank':marked?'change':'ok'}];
+    return [{key,value,kind:blank?'blank':marked?'change':'ok',lineIndex}];
   });
 };
+const parseSpecPairs = text => parseSpecPairsWithLines(text).map(({lineIndex,...pair})=>pair);
+
+const checkPhotoFillAnswer = (answer,fields,decoration) => Object.fromEntries(fields.flatMap(field=>{
+  if(!Object.hasOwn(PHOTO_FILL_ALLOWED,field)) return [];
+  const {value,note}=answer?.[field] ?? {};
+  if(typeof value!=='string' || !value.trim() || /[\r\n\u2028\u2029:]/.test(value)) return [];
+  const candidates=value.split(',').map(part=>PHOTO_FILL_ALLOWED[field].find(
+    allowed=>allowed.toLowerCase()===part.trim().toLowerCase()
+  ));
+  if(candidates.includes(undefined)) return [];
+  const unique=[...new Set(candidates)];
+  if(unique.length>2) return [];
+  if(field==='Indices' && (
+    (unique.includes('Diamond Markers') && decoration!=='Diamonds') ||
+    (unique.includes('Gemstone Markers') && decoration!=='Stones')
+  )) return [];
+  return [[field,{
+    value:unique.join(', '),
+    note:typeof note==='string' ? Array.from(note.replace(/\r\n|[\r\n\u2028\u2029]/g,' ')).slice(0,40).join('') : '',
+  }]];
+}));
+
+const countSpecKeys = pairs => {
+  const counts=new Map();
+  for(const {key} of pairs) counts.set(key,(counts.get(key) ?? 0)+1);
+  return counts;
+};
+
+const getPhotoFillRows = (pairs,lines,checked,keyCounts) => pairs.filter(({key,kind,lineIndex},i)=>
+  kind==='look' && Object.hasOwn(PHOTO_FILL_ALLOWED,key) && checked[i]!==true &&
+  keyCounts.get(key)===1 && !lines[lineIndex].includes('\u0060'.repeat(3))
+);
 const WATCH_MOVEMENTS = ['Quartz','Automatic','Hand-winding','Solar','Kinetic','Digital'];
 const WATCH_GENDERS = ["Men's","Women's",'Unisex'];
 const WATCH_ACCESSORIES = ['Box','Case','Papers','New Belt','Chain'];
@@ -369,6 +404,17 @@ const BUNDLE_LIST = [
 ];
 
 const API_KEY_STORAGE_KEY = 'anthropic_api_key';
+const PHOTO_FILL_MODEL = 'claude-sonnet-5-5';
+const PHOTO_FILL_MAX_PHOTOS = 20;
+const PHOTO_FILL_ALLOWED = {
+  'Dial Color': ['Beige','Black','Blue','Bronze','Brown','Champagne','Clear','Cream','Gold','Gray','Green','Ivory','Multicolor','Orange','Pink','Purple','Red','Rose','Salmon','Silver','Taupe','White','Yellow'],
+  'Band Color': ['Beige','Black','Blue','Brown','Clear','Gold','Gray','Green','Multicolor','Orange','Pink','Purple','Red','Silver','White','Yellow'],
+  'Bezel Color': ['Beige','Black','Blue','Bronze','Brown','Champagne','Clear','Cream','Gold','Gray','Green','Ivory','Multicolor','Orange','Pink','Purple','Red','Rose','Salmon','Silver','White','Yellow'],
+  'Case Color': ['Beige','Black','Blue','Brown','Clear','Gold','Gray','Green','Multicolor','Orange','Pink','Purple','Red','Silver','White','Yellow'],
+  'Band Material': ['Leather','Rubber','Silicone','Nylon','Fabric','Canvas'],
+  'Indices': ['Arabic Numerals','Arrow Markers','Baton Indexes','Breguet Numerals','Dagger/Dauphine Indexes','Diamond Markers','Dot Indexes','Gemstone Markers','No Hour Marks','Roman Numerals','Round Indexes','Square Indexes','Stick Indexes'],
+  'Style': ['Casual','Classic','Dress/Formal','Driver','Formal','Luxury','Military','Pilot/Aviator','Skeleton','Sport','Travel'],
+};
 const LISTING_DRAFTS_STORAGE_KEY = 'listing_drafts';
 const ITEM_SPEC_FIELDS = {
   'Film Camera':    ['Brand','Type','Model','Format','Color','Focus Type','Series','Features','Country of Origin','Year Manufactured'],
@@ -1261,6 +1307,12 @@ function App() {
   const [apiKeyInput,setApiKeyInput]=useState(localStorage.getItem(API_KEY_STORAGE_KEY) || '');
   const [specPasteText,setSpecPasteText]=useState('');
   const [specChecked,setSpecChecked]=useState({});
+  const [specAi,setSpecAi]=useState({});
+  const [photoFillBusy,setPhotoFillBusy]=useState(false);
+  const [photoFillMsg,setPhotoFillMsg]=useState('');
+  const [photoFillErr,setPhotoFillErr]=useState(false);
+  const [photosReading,setPhotosReading]=useState(0);
+  const busyRef=useRef(false);
   const [specExpanded,setSpecExpanded]=useState(true);
   const nextSpecRef=useRef(null);
   const scrollToNextSpec=useRef(false);
@@ -1268,6 +1320,9 @@ function App() {
   const [specCopied,setSpecCopied]=useState('');
 
   const [photos,setPhotos]=useState([]);
+  const photoIdRef=useRef(1);
+  const latestRef=useRef(null);
+  latestRef.current={specPasteText,specChecked,currentDraftId,photos};
   const fileRef=useRef();
   const extraIdRef=useRef(1);
 
@@ -1312,7 +1367,7 @@ function App() {
     specials,readExtras,withItems,color,snType,snValue,brand,model,itemSpecifics,html,finalTitleConfirmed,
     wReadOn,wReadExtras,wModifier,wModifierYear,wRefNumber,wFeature,wSlotSize,wSlotDial,wSlotWater,wSlotMaterial,wSlotFunction,wSlotDecoration,wMovement,wGender,wAccessories,wSerial,
     wCaseChoice,wCaseExtras,wBeltChoice,wBeltExtras,wCrystalExtras,wCrystalOn,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount,
-    specPasteText,specChecked,
+    specPasteText,specChecked,specAi,
   });
 
   const updateExtraIdRefFromDraft=draft=>{
@@ -1322,8 +1377,12 @@ function App() {
   };
 
   const applyDraft=draft=>{
+    specPasteVersion.current++;
     setSpecPasteText(draft.specPasteText ?? '');
     setSpecChecked(draft.specChecked ?? {});
+    setSpecAi(draft.specAi && Object.getPrototypeOf(draft.specAi)===Object.prototype ? draft.specAi : {});
+    setPhotoFillMsg('');
+    setPhotoFillErr(false);
     setSpecCopied('');
     setCategory(draft.category ?? 'camera');
     setPType(draft.pType ?? 'Film Camera');
@@ -1371,7 +1430,7 @@ function App() {
     setItemSpecifics(draft.itemSpecifics ?? {});
     setHtml(draft.html ?? '');
     setFinalTitleConfirmed(!!draft.finalTitleConfirmed);
-    setPhotos((draft.photos||[]).map(p=>({url:p.cloudinaryUrl, cloudinaryUrl:p.cloudinaryUrl, uploading:false, error:false})));
+    setPhotos((draft.photos||[]).map(p=>({id:photoIdRef.current++, url:p.cloudinaryUrl, cloudinaryUrl:p.cloudinaryUrl, uploading:false, error:false})));
     updateExtraIdRefFromDraft(draft);
     setTimeout(()=>setAppChoice(draft.appChoice ?? 'scuffs'),0);
     setTimeout(()=>{setWCaseChoice(draft.wCaseChoice ?? 'scuffs');setWBeltChoice(draft.wBeltChoice ?? 'scuffs');},0);
@@ -1390,8 +1449,12 @@ function App() {
   };
 
   const handleClear=()=>{
+    specPasteVersion.current++;
     setSpecPasteText('');
     setSpecChecked({});
+    setSpecAi({});
+    setPhotoFillMsg('');
+    setPhotoFillErr(false);
     setSpecCopied('');
     setCategory('camera');
     setPType('Film Camera');
@@ -1838,35 +1901,37 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   };
 
   const handleFiles = async files => {
-    const arr=[];
-    for (const f of Array.from(files)) {
-      if(!f.type.startsWith('image/')) continue;
-      const url = await new Promise(r => {
-        const rd = new FileReader();
-        rd.onload = e => r(e.target.result);
-        rd.readAsDataURL(f);
-      });
-      arr.push({url, cloudinaryUrl: null, uploading: true, error: false});
-    }
-    setPhotos(p => {
-      const next = [...p, ...arr];
-      const startIdx = p.length;
-      arr.forEach((_, i) => {
-        const idx = startIdx + i;
-        uploadToCloudinary(arr[i].url)
-          .then(cloudinaryUrl => {
-            setPhotos(prev => prev.map((x, j) =>
-              j === idx ? {...x, cloudinaryUrl, uploading: false} : x
+    setPhotosReading(prev=>prev+1);
+    try {
+      const arr=[];
+      for (const f of Array.from(files)) {
+        if(!f.type.startsWith('image/')) continue;
+        const url = await new Promise(resolve => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reader.onabort = () => resolve(null);
+          reader.readAsDataURL(f);
+        }).catch(()=>null);
+        if(!url) continue;
+        arr.push({id:photoIdRef.current++, url, cloudinaryUrl:null, uploading:true, error:false});
+      }
+      setPhotos(prev=>[...prev,...arr]);
+      arr.forEach(({id,url})=>{
+        uploadToCloudinary(url)
+          .then(cloudinaryUrl=>{
+            setPhotos(prev=>prev.map(photo=>
+              photo.id===id ? {...photo,cloudinaryUrl,uploading:false} : photo
             ));
           })
-          .catch(() => {
-            setPhotos(prev => prev.map((x, j) =>
-              j === idx ? {...x, uploading: false, error: true} : x
+          .catch(()=>{
+            setPhotos(prev=>prev.map(photo=>
+              photo.id===id ? {...photo,uploading:false,error:true} : photo
             ));
           });
       });
-      return next;
-    });
+    } finally {
+      setPhotosReading(prev=>prev-1);
+    }
   };
 
   const hasFinder=HAS_FINDER.has(pType);
@@ -1967,20 +2032,134 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     scrollToNextSpec.current=false;
     setSpecPasteText(buildWatchSpecText());
     setSpecChecked({});
+    setSpecAi({});
   };
 
   const specPairs=parseSpecPairs(specPasteText);
-  const specTsv=specPairs.map(p=>`${p.key}\t${p.kind==='look'?'':p.value}`).join('\n');
+  const specKeyCounts=countSpecKeys(specPairs);
+  const photoFillRows=getPhotoFillRows(
+    parseSpecPairsWithLines(specPasteText),specPasteText.split(/\r?\n/),specChecked,specKeyCounts
+  );
+  const photoFillDisabledReason=photoFillBusy ? 'AIの回答を待っています'
+    : !photoFillRows.length ? '埋められるオレンジの行がありません'
+    : photosReading>0 || photos.some(photo=>photo.uploading) ? '写真の読み込み・アップロードが終わるまで待ってください'
+    : !photos.some(photo=>photo.cloudinaryUrl && !photo.error) ? '写真がありません（上の欄にドラッグ）'
+    : '';
+  const getSpecAi=({key,value,kind})=>kind==='ok' && specKeyCounts.get(key)===1 &&
+    Object.hasOwn(specAi,key) && specAi[key]?.value===value ? specAi[key] : null;
   const isSpecChecked=i=>specChecked[i]===true;
+  const specTsv=specPairs.map((p,i)=>`${p.key}\t${p.kind==='look' || (getSpecAi(p) && !isSpecChecked(i)) ? '' : p.value}`).join('\n');
   const remainingSpecs=specPairs.filter((_,i)=>!isSpecChecked(i));
   const remainingLook=remainingSpecs.filter(p=>p.kind==='look').length;
+  const remainingAi=remainingSpecs.filter(getSpecAi).length;
   const remainingChanges=remainingSpecs.filter(p=>p.kind==='change').length;
   const remainingBlanks=remainingSpecs.filter(p=>p.kind==='blank').length;
   const nextSpecIndex=specPairs.findIndex((_,i)=>!isSpecChecked(i));
 
-  useEffect(()=>{
-    specPasteVersion.current++;
-  },[specPasteText]);
+  const handlePhotoFill=async()=>{
+    if(busyRef.current || photoFillDisabledReason) return;
+    const apiKey=localStorage.getItem(API_KEY_STORAGE_KEY);
+    if(!apiKey){
+      setPhotoFillMsg('APIキーが設定されていません（右上の⚙で入れる）');
+      setPhotoFillErr(true);
+      return;
+    }
+    busyRef.current=true;
+    setPhotoFillBusy(true);
+    setPhotoFillMsg('');
+    setPhotoFillErr(false);
+    try {
+      const version=specPasteVersion.current;
+      const draftId=currentDraftId;
+      const decoration=wSlotDecoration.trim();
+      const fields=photoFillRows.map(({key})=>key);
+      const content=photos.map((photo,i)=>({photo,number:i+1}))
+        .filter(({photo})=>photo.cloudinaryUrl && !photo.error)
+        .slice(0,PHOTO_FILL_MAX_PHOTOS)
+        .flatMap(({photo,number})=>[
+          {type:'text',text:`Photo ${number}`},
+          {type:'image',source:{type:'url',url:photo.cloudinaryUrl.replace(
+            '/image/upload/','/image/upload/c_limit,w_1568,h_1568,f_jpg/'
+          )}},
+        ]);
+      const failedPhotos=photos.filter(photo=>photo.error).length;
+      content.push({type:'text',text:[
+        'Requested fields and allowed values:',
+        ...fields.map(field=>`${field}: ${PHOTO_FILL_ALLOWED[field].join(', ')}`),
+        `Each photo is preceded by its number ("Photo N"). User input — dial decoration: ${['Diamonds','Stones'].includes(decoration) ? decoration : 'none'}`,
+      ].join('\n')});
+      const res=await fetch('https://api.anthropic.com/v1/messages',{
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'x-api-key':apiKey,
+          'anthropic-version':'2023-06-01',
+          'anthropic-dangerous-direct-browser-access':'true'
+        },
+        body:JSON.stringify({
+          model:PHOTO_FILL_MODEL,
+          max_tokens:2000,
+          system:`You fill eBay wristwatch Item Specifics from product photos only. Rules:
+Decide colors, band material, indices and style ONLY from what you can clearly see in the photos. Do not use knowledge of the brand, model or reference number. Do not guess from the title.
+For each requested field, choose only from that field's allowed values, spelled exactly as given. You may give up to 2 values joined by ", " only when 2 values are clearly visible.
+If you are not sure, if it cannot be seen, or if no allowed value fits, return an empty string "" for that field.
+Band Material: answer only if the band is clearly leather, rubber, silicone, nylon, fabric or canvas. If the band is metal or you cannot tell, return "".
+Indices: use "Diamond Markers" or "Gemstone Markers" only when the hour markers themselves are clearly stones and the user input says so (see below). Stones on the bezel do not count.
+Style: choose from the allowed values only. Never use words from the model name.
+"note": a very short reason in Japanese with the photo number shown before each photo, for example "1枚目：黒い文字盤". At most 30 characters. Return ONLY one JSON object, no markdown, in this form: {"<field>": {"value": "<value or empty>", "note": "<Japanese reason or empty>"}, ...}`,
+          messages:[{role:'user',content}],
+        }),
+      });
+      const data=await res.json().catch(()=>null);
+      if(!res.ok){
+        setPhotoFillMsg(data?.error?.message || `AIの呼び出しに失敗しました（${res.status}）`);
+        setPhotoFillErr(true);
+        return;
+      }
+      let answer;
+      try {
+        const reply=data?.content?.find(block=>block.type==='text')?.text ?? '';
+        answer=JSON.parse(reply.slice(reply.indexOf('{'),reply.lastIndexOf('}')+1));
+      } catch {
+        setPhotoFillMsg('AIの答えが読めませんでした。一覧は変えていません');
+        setPhotoFillErr(true);
+        return;
+      }
+
+      const latest=latestRef.current;
+      if(version!==specPasteVersion.current || (draftId!==null && draftId!==latest.currentDraftId)){
+        setPhotoFillMsg('一覧が変わったので、AIの答えは入れませんでした');
+        return;
+      }
+      const checkedAnswer=checkPhotoFillAnswer(answer,fields,decoration);
+      const latestPairs=parseSpecPairsWithLines(latest.specPasteText);
+      const latestRows=getPhotoFillRows(
+        latestPairs,latest.specPasteText.split(/\r?\n/),latest.specChecked,countSpecKeys(latestPairs)
+      );
+      const parts=latest.specPasteText.split(/(\r?\n)/);
+      const applied=Object.fromEntries(latestRows.flatMap(({key,lineIndex})=>{
+        if(!Object.hasOwn(checkedAnswer,key)) return [];
+        parts[lineIndex*2]=`${key}: ${checkedAnswer[key].value}`;
+        return [[key,checkedAnswer[key]]];
+      }));
+      const filled=Object.keys(applied).length;
+      if(filled){
+        specPasteVersion.current++;
+        setSpecPasteText(parts.join(''));
+        setSpecAi(prev=>({...prev,...applied}));
+      }
+      let message=`AIが ${filled}件埋めました（埋まらなかった ${fields.length-filled}件はオレンジのまま）`;
+      if(data.usage) message+=`／トークン 入力 ${data.usage.input_tokens}・出力 ${data.usage.output_tokens}`;
+      if(failedPhotos) message+=`／アップロードに失敗した写真 ${failedPhotos}枚は送っていません`;
+      setPhotoFillMsg(message);
+    } catch {
+      setPhotoFillMsg('AIにつながりませんでした');
+      setPhotoFillErr(true);
+    } finally {
+      busyRef.current=false;
+      setPhotoFillBusy(false);
+    }
+  };
   useEffect(()=>{
     if(!scrollToNextSpec.current) return;
     scrollToNextSpec.current=false;
@@ -2029,11 +2208,17 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       <button type="button" className="btn bblu bsm" style={{marginLeft:6}} ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
         アプリの入力から作る
       </button>
+      <button type="button" className="btn bblu bsm" style={{marginLeft:6}} onClick={handlePhotoFill} disabled={!!photoFillDisabledReason}>
+        写真から埋める
+      </button>
+      {photoFillDisabledReason&&<div className="note">{photoFillDisabledReason}</div>}
+      <div className="note">AIの行は写真と見比べてからチェック。TSVは、チェックしたAIの行だけ値が出る</div>
+      {photoFillMsg&&<div className="note" role="status" style={photoFillErr?{color:'var(--danger, #ff6b6b)'}:undefined}>{photoFillMsg}</div>}
       {specOverwritePending&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>もう一度押すと、今の内容を上書きします</div>}
       <div className="note">タイトルの入力を変えたら押し直す（済みは消える）</div>
       <textarea
         value={specPasteText}
-        onChange={e=>{setSpecOverwritePending(false);setSpecPasteText(e.target.value);setSpecChecked({});}}
+        onChange={e=>{specPasteVersion.current++;setSpecOverwritePending(false);setSpecPasteText(e.target.value);setSpecChecked({});}}
         placeholder="ChatGPTの返答をコードブロックごと貼り付け"
         style={{marginTop:10,minHeight:120,resize:'vertical'}}
       />
@@ -2041,7 +2226,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       {specPairs.length>0&&(
         <>
           <div className="note" style={{marginTop:4}}>
-            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
+            {`残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・AI ${remainingAi}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件`}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
             <button type="button" className="btn bblu bsm" aria-expanded={specExpanded} onClick={()=>setSpecExpanded(prev=>!prev)}>
@@ -2055,6 +2240,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
             <div style={{marginTop:6,border:'1px solid var(--line)',borderRadius:6}}>
               {specPairs.map((p,i)=>{
                 const checked=isSpecChecked(i);
+                const ai=getSpecAi(p);
                 const next=i===nextSpecIndex;
                 const translation=Object.hasOwn(WATCH_ITEM_SPEC_JP,p.key) ? WATCH_ITEM_SPEC_JP[p.key] : '';
                 return (
@@ -2078,6 +2264,8 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
                       </span>
                       <span style={p.kind==='look'?{color:'var(--acc, #f5a623)'}:undefined}>
                         {p.kind==='blank'?<>空欄にする{p.value&&<small style={{marginLeft:6,fontSize:12}}>{p.value}</small>}</>:p.value}
+                        {ai&&<span style={{marginLeft:6,padding:'1px 4px',borderRadius:3,background:'var(--blu, #4a90e2)',color:'#fff',fontSize:11}}>AI</span>}
+                        {typeof ai?.note==='string' && ai.note&&<span style={{display:'block',fontSize:12,color:'var(--muted, #888)'}}>{ai.note}</span>}
                       </span>
                     </button>
                   </div>
