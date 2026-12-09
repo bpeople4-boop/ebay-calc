@@ -274,6 +274,11 @@ const getPhotoFillRows = (pairs,lines,checked,keyCounts) => pairs.filter(({key,k
   kind==='look' && Object.hasOwn(PHOTO_FILL_ALLOWED,key) && checked[i]!==true &&
   keyCounts.get(key)===1 && !lines[lineIndex].includes('\u0060'.repeat(3))
 );
+const PHOTO_FILL_KEEP_LOOK = ['Brand','Department'];
+const getPhotoFillBlankRows = (pairs,lines,checked,keyCounts) => pairs.filter(({key,kind,lineIndex},i)=>
+  kind==='look' && !PHOTO_FILL_KEEP_LOOK.includes(key) && checked[i]!==true &&
+  keyCounts.get(key)===1 && !lines[lineIndex].includes('\u0060'.repeat(3))
+);
 const WATCH_MOVEMENTS = ['Quartz','Automatic','Hand-winding','Solar','Kinetic','Digital'];
 const WATCH_GENDERS = ["Men's","Women's",'Unisex'];
 const WATCH_ACCESSORIES = ['Box','Case','Papers','New Belt','Chain'];
@@ -2143,12 +2148,23 @@ Style: choose from the allowed values only. Never use words from the model name.
         return [[key,checkedAnswer[key]]];
       }));
       const filled=Object.keys(applied).length;
-      if(filled){
+      const blankRows=getPhotoFillBlankRows(
+        latestPairs,latest.specPasteText.split(/\r?\n/),latest.specChecked,countSpecKeys(latestPairs)
+      ).filter(({key})=>!Object.hasOwn(applied,key));
+      for(const {key,lineIndex} of blankRows){
+        parts[lineIndex*2]=`${key}: `;
+      }
+      if(filled || blankRows.length){
         specPasteVersion.current++;
         setSpecPasteText(parts.join(''));
-        setSpecAi(prev=>({...prev,...applied}));
       }
-      let message=`AIが ${filled}件埋めました（埋まらなかった ${fields.length-filled}件はオレンジのまま）`;
+      if(filled) setSpecAi(prev=>({...prev,...applied}));
+      let message=`AIが ${filled}件埋めました`;
+      if(blankRows.length) message+=`（答えが出なかった・写真で決められない ${blankRows.length}件は空欄にしました）`;
+      const requiredLook=PHOTO_FILL_KEEP_LOOK.filter(field=>latestPairs.some(
+        ({key,kind},i)=>key===field && kind==='look' && latest.specChecked[i]!==true
+      ));
+      if(requiredLook.length) message+=`／${requiredLook.join('・')} は必須なので入れてください`;
       if(data.usage) message+=`／トークン 入力 ${data.usage.input_tokens}・出力 ${data.usage.output_tokens}`;
       if(failedPhotos) message+=`／アップロードに失敗した写真 ${failedPhotos}枚は送っていません`;
       setPhotoFillMsg(message);
@@ -2226,7 +2242,7 @@ Style: choose from the allowed values only. Never use words from the model name.
       {specPairs.length>0&&(
         <>
           <div className="note" style={{marginTop:4}}>
-            {`残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・AI ${remainingAi}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件`}
+            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・AI ${remainingAi}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
             <button type="button" className="btn bblu bsm" aria-expanded={specExpanded} onClick={()=>setSpecExpanded(prev=>!prev)}>
