@@ -409,6 +409,24 @@ const BUNDLE_LIST = [
 ];
 
 const API_KEY_STORAGE_KEY = 'anthropic_api_key';
+const EBAY_FILL_STORAGE_KEY = 'ebay_fill_request';
+
+function parseEbayDraftUrl(text) {
+  const trimmed = text.trim();
+  if (!/^https:\/\//i.test(trimmed)) return null;
+
+  try {
+    const url = new URL(trimmed);
+    const draftId = url.searchParams.get('draftId');
+    if (url.protocol !== 'https:' || url.hostname !== 'www.ebay.com' || url.pathname !== '/lstng' || !/^[0-9]+$/.test(draftId)) {
+      return null;
+    }
+    return {draftId, url:'https://www.ebay.com/lstng?draftId=' + draftId + '&mode=AddItem'};
+  } catch {
+    return null;
+  }
+}
+
 const PHOTO_FILL_MODEL = 'claude-sonnet-5-5';
 const PHOTO_FILL_MAX_PHOTOS = 20;
 const PHOTO_FILL_ALLOWED = {
@@ -1313,6 +1331,10 @@ function App() {
   const [specPasteText,setSpecPasteText]=useState('');
   const [specChecked,setSpecChecked]=useState({});
   const [specAi,setSpecAi]=useState({});
+  const [ebayDraftUrl,setEbayDraftUrl]=useState('');
+  const [ebaySendMsg,setEbaySendMsg]=useState('');
+  const [ebaySendErr,setEbaySendErr]=useState(false);
+  const [ebaySent,setEbaySent]=useState(null);
   const [photoFillBusy,setPhotoFillBusy]=useState(false);
   const [photoFillMsg,setPhotoFillMsg]=useState('');
   const [photoFillErr,setPhotoFillErr]=useState(false);
@@ -1372,7 +1394,7 @@ function App() {
     specials,readExtras,withItems,color,snType,snValue,brand,model,itemSpecifics,html,finalTitleConfirmed,
     wReadOn,wReadExtras,wModifier,wModifierYear,wRefNumber,wFeature,wSlotSize,wSlotDial,wSlotWater,wSlotMaterial,wSlotFunction,wSlotDecoration,wMovement,wGender,wAccessories,wSerial,
     wCaseChoice,wCaseExtras,wBeltChoice,wBeltExtras,wCrystalExtras,wCrystalOn,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount,
-    specPasteText,specChecked,specAi,
+    specPasteText,specChecked,specAi,ebayDraftUrl,
   });
 
   const updateExtraIdRefFromDraft=draft=>{
@@ -1382,6 +1404,10 @@ function App() {
   };
 
   const applyDraft=draft=>{
+    setEbayDraftUrl(typeof draft.ebayDraftUrl==='string' ? draft.ebayDraftUrl : '');
+    setEbaySendMsg('');
+    setEbaySendErr(false);
+    setEbaySent(null);
     specPasteVersion.current++;
     setSpecPasteText(draft.specPasteText ?? '');
     setSpecChecked(draft.specChecked ?? {});
@@ -1454,6 +1480,10 @@ function App() {
   };
 
   const handleClear=()=>{
+    setEbayDraftUrl('');
+    setEbaySendMsg('');
+    setEbaySendErr(false);
+    setEbaySent(null);
     specPasteVersion.current++;
     setSpecPasteText('');
     setSpecChecked({});
@@ -2216,6 +2246,56 @@ Style: choose from the allowed values only. Never use words from the model name.
       setTimeout(()=>setSpecCopied(''),2000);
     });
   };
+  const parsedEbayDraft = parseEbayDraftUrl(ebayDraftUrl);
+  const confirmedEbayTitle = finalTitleConfirmed ? (ebayTitle || finalTitleInput).trim() : '';
+  const ebaySendDisabledReason = !parsedEbayDraft ? '下書きのアドレスを貼ってください'
+    : !confirmedEbayTitle ? 'タイトルを確定してください'
+    : !specPairs.length ? 'Item Specifics の一覧がありません'
+    : photoFillBusy ? 'AIの回答を待っています'
+    : '';
+  const ebaySentChanged = ebaySent && (
+    parsedEbayDraft?.draftId !== ebaySent.draftId ||
+    confirmedEbayTitle !== ebaySent.title ||
+    specTsv !== ebaySent.tsv
+  );
+
+  const handleSendToEbay = () => {
+    if (ebaySendDisabledReason) return;
+
+    const now = new Date();
+    const {draftId, url} = parsedEbayDraft;
+    const sent = {draftId, title:confirmedEbayTitle, tsv:specTsv};
+    const payload = {
+      v:1,
+      draftId,
+      draftUrl:url,
+      title:sent.title,
+      tsv:sent.tsv,
+      sentAt:now.toISOString(),
+      appDraftId:currentDraftId,
+    };
+    try {
+      localStorage.setItem(EBAY_FILL_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      setEbaySendErr(true);
+      setEbaySendMsg('しまえませんでした（ブラウザの保存場所がいっぱいかもしれません）');
+      return;
+    }
+
+    const time = now.toLocaleTimeString('ja-JP', {hour:'2-digit', minute:'2-digit', hour12:false});
+    const lookCount = specPairs.filter(p=>p.kind==='look').length;
+    const emptyRows = [];
+    if (remainingAi) emptyRows.push('チェックしていないAIの行 ' + remainingAi + '件');
+    if (lookCount) emptyRows.push('オレンジの行 ' + lookCount + '件');
+    const warning = emptyRows.length
+      ? '／' + emptyRows.join('・') + 'は空として送ります（オレンジの行はチェックしても空。eBay の下書きにその項目の値があれば消えます）'
+      : '';
+
+    setEbaySent(sent);
+    setEbaySendErr(false);
+    setEbaySendMsg('送りました（' + time + '）。このあと、チャットで「埋めて」と打ってください' + warning);
+  };
+
   const itemSpecificsChatPanel = isWatch && (
     <div className="sec" style={{marginTop:10}}>
       <button className="btn bblu bsm" onClick={handleChatItemSpecifics}>
@@ -2230,6 +2310,26 @@ Style: choose from the allowed values only. Never use words from the model name.
       {photoFillDisabledReason&&<div className="note">{photoFillDisabledReason}</div>}
       <div className="note">AIの行は写真と見比べてからチェック。TSVは、チェックしたAIの行だけ値が出る</div>
       {photoFillMsg&&<div className="note" role="status" style={photoFillErr?{color:'var(--danger, #ff6b6b)'}:undefined}>{photoFillMsg}</div>}
+      <div style={{marginTop:10}}>
+        <label className="input-label" htmlFor="ebay-draft-url">eBay の下書き</label>
+        <input
+          id="ebay-draft-url"
+          type="text"
+          placeholder="eBay で下書きを開いたときのアドレス（https://www.ebay.com/lstng?draftId=…）"
+          value={ebayDraftUrl}
+          onChange={e=>{setEbayDraftUrl(e.target.value);setEbaySendMsg('');setEbaySendErr(false);}}
+        />
+        {parsedEbayDraft
+          ? <div className="note">下書きの番号：{parsedEbayDraft.draftId}</div>
+          : ebayDraftUrl && <div className="note" style={{color:'var(--danger, #ff6b6b)'}}>eBay の下書きのアドレスではありません</div>}
+        <button type="button" className="btn bblu bsm" style={{marginTop:6}} onClick={handleSendToEbay} disabled={!!ebaySendDisabledReason}>
+          eBay へ送る
+        </button>
+        {ebaySendDisabledReason&&<div className="note">{ebaySendDisabledReason}</div>}
+        {ebaySentChanged&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>送ったあとに変わりました。もう一度「eBay へ送る」を押してください</div>}
+        {ebaySendMsg&&(!ebaySentChanged || ebaySendErr)&&<div className="note" role="status" style={ebaySendErr?{color:'var(--danger, #ff6b6b)'}:undefined}>{ebaySendMsg}</div>}
+        <div className="note">eBay の下書きのタブは閉じてから「埋めて」と打つ（同じ下書きを2か所で開かないため）</div>
+      </div>
       {specOverwritePending&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>もう一度押すと、今の内容を上書きします</div>}
       <div className="note">タイトルの入力を変えたら押し直す（済みは消える）</div>
       <textarea
