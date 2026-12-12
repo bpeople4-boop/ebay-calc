@@ -16,6 +16,8 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 header h1{font-size:clamp(23px,4vw,34px);line-height:1.25}
 header[data-view=brand] h1{color:var(--gold)}
 header .crumb,.meta,.lab,.note,.serial{font-size:13px;color:var(--sub)}
+#motto{min-width:0;overflow-wrap:anywhere;font:16px var(--serif);color:var(--gold)}
+@media(max-width:760px){#motto{display:none}}
 header .sp{flex:1}
 button,.btn{font:inherit;font-size:14px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--strong);background:var(--raised);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button:hover:not(:disabled),.btn:hover{border-color:var(--gold)}
@@ -34,10 +36,16 @@ main{padding:28px max(4vw,16px) 64px;max-width:1360px;margin:auto}
 .tile .body{padding:14px 16px 17px;display:grid;gap:8px}
 .tile .name{font-size:21px;line-height:1.35;overflow-wrap:anywhere}
 .brand-grid .body{padding:8px 10px;gap:2px;line-height:1.2}
-.brand-grid .name{font-size:20px;color:var(--gold);line-height:1.2}
-.brand-grid .meta{font-size:12px;overflow-wrap:anywhere}
-.brand-grid .reg-count,.brand-grid .reg-count strong,.brand-grid .grades{font-size:16px;line-height:1.2}
-.brand-total{font-weight:600;color:var(--soft)}
+.brand-grid .tile{border-top:3px solid var(--c);background:color-mix(in srgb,var(--c) 14%,var(--card))}
+.brand-grid .tile:hover{border-top-color:var(--c)}
+.brand-grid .name{font-size:19px;color:color-mix(in srgb,var(--c) 70%,var(--ink));line-height:1.2}
+.brand-grid .meta{font-size:11px;overflow-wrap:anywhere}
+.brand-grid .reg-count{font-size:12px}
+.brand-grid .reg-count strong{font-size:24px;font-weight:700;line-height:1.2}
+.brand-grid .reg-count strong.zero{color:#5c5850}
+.brand-grid .grades{font-size:12px;color:#918c83}
+.brand-total{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:14px;font-size:13px;color:var(--sub)}
+.brand-total strong{font-size:26px;color:var(--gold)}
 .gold-line{width:42px;border-top:1px solid var(--gold);margin:3px 0}
 .reg-count{font-size:18px;color:var(--soft);font-weight:500}
 .reg-count strong{font:600 29px var(--serif);color:var(--ink)}
@@ -138,6 +146,7 @@ button:disabled{cursor:default;opacity:.5}
   <button class="back" id="back" aria-label="戻る" hidden>←</button>
   <button id="top" hidden>トップ</button>
   <div><h1 id="title">GALLERY</h1><div class="crumb" id="crumb"></div></div>
+  <span id="motto" hidden>あなたは絶対に100万円プレーヤーになる</span>
   <div class="sp"></div>
   <button id="legendBtn">凡例</button>
 </header>
@@ -285,25 +294,32 @@ function card({d,l,m,k},showModel=false){
 }
 function heading(title,crumb,back,view){
  T.textContent=title;C.textContent=crumb;B.hidden=back===null;B.onclick=()=>nav(back||'');
+ const motto=document.getElementById('motto');
+ motto.hidden = back!==null;
  const topButton=document.getElementById('top');
  topButton.hidden=back===null;topButton.onclick=()=>nav('');
  T.closest('header').dataset.view=view;
 }
 function brands(){
+ const brandColors=new Map([
+  ['RADO','#8a8f98'],['ロンジン','#5b8fc9'],['セイコー','#4fa3a0'],['タグホイヤー','#d0884a'],
+  ['フェンディ','#d4b84a'],['グッチ','#5f9a5a'],['エルメス','#c96f9a'],['オリス','#b85a5a'],
+  ['ディオール','#b0b8d8'],['ブルガリ','#9a7ab8'],['ハミルトン','#8a7a5a'],['オメガ','#a3b84f']
+ ]);
  heading('GALLERY','ブランドを選ぶ',null,'brand');
  const ordered=BRANDS.map(name=>({name,d:data.find(d=>d.brand.name===name)}));
  data.filter(d=>!BRANDS.includes(d.brand.name)).forEach(d=>ordered.push({name:d.brand.name,d}));
  const missing=ordered.filter(({d})=>!d);
  const counts=es=>[es.filter(({k})=>isRegular(k)).length,...GRADES.map(grade=>es.filter(({k})=>k.grade===grade).length)];
  const [regular,second,third]=counts(data.flatMap(entries));
- M.innerHTML=`<div class="brand-total">レギュラー ${regular}・2軍 ${second}・3軍 ${third}</div>
+ M.innerHTML=`<div class="brand-total"><strong>レギュラー ${regular}</strong><span>2軍 ${second}・3軍 ${third}</span></div>
  <div class="backup"><button id="export" ${data.length?'':'disabled'}>書き出し</button><button id="import" ${busy?'disabled':''}>読み込み</button><input id="files" type="file" accept=".json,application/json" multiple hidden></div>
  <div class="grid brand-grid">${ordered.filter(({d})=>d).map(({name,d})=>{
   const [reg,g2,g3]=counts(entries(d));
   const english=d.brand.name_en||ENGLISH_NAMES[BRANDS.indexOf(name)]||d.brand.search_en||d.brand.id;
-  return `<button class="tile" data-go="${esc(path(d))}">
-   <div class="body"><div class="meta" lang="en">${esc(english)}</div><div class="name">${esc(name)}</div>
-    <div class="reg-count">レギュラー <strong>${reg}</strong></div><div class="grades">2軍 ${g2}・3軍 ${g3}</div></div>
+  return `<button class="tile" style="--c:${brandColors.get(d.brand.name)||'var(--gold)'}" data-go="${esc(path(d))}">
+   <div class="body"><div class="meta" lang="en">${esc(english.toUpperCase())}</div><div class="name">${esc(name)}</div>
+    <div class="reg-count"><strong${reg===0?' class="zero"':''}>${reg}</strong> レギュラー</div><div class="grades">2軍 ${g2}・3軍 ${g3}</div></div>
   </button>`;
  }).join('')}</div>
  ${missing.length?`<section class="empty-brands"><h2 class="note">まだデータなし</h2><div class="row">${missing.map(({name})=>`<span class="chip">${esc(name)}</span>`).join('')}</div></section>`:''}`;
