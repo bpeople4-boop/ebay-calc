@@ -2024,6 +2024,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     const hasPapers=wBundles.includes('Warranty Card / Papers') || wAccessories.includes('Papers');
     const isVintage=['vintage','vintageYear','rareVintage'].includes(wModifier);
 
+    const maxWrist=formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt});
     return [
       ['Brand',brand.trim() || look],
       ['Department',departments.get(gender) || look],
@@ -2052,6 +2053,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       ['Seller Warranty','No'],
       ['With Service Records','No'],
       ['Handmade','No'],
+      ['Max Wrist Size',maxWrist==='Free'?'':maxWrist],
       ['Unit Quantity','1'],
       ['Unit Type','Unit'],
     ].filter(([,value])=>value).map(([key,value])=>`${key}: ${value}`).join('\n');
