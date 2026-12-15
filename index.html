@@ -594,9 +594,9 @@ const StatCard = ({ label, value, sub, color }) => (
 );
 
 // ── Modal ─────────────────────────────────────────────────────
-function Modal({ title, onClose, children, width=480 }) {
+function Modal({ title, onClose, children, width=480, closeOutside=true }) {
   return (
-    <div style={{ position:"fixed", inset:0, background:"rgba(20,22,60,.45)", zIndex:200, display:"flex", alignItems:"center", justifyContent:"center", padding:16 }} onClick={onClose}>
+    <div style={{ position:"fixed", inset:0, background:"rgba(20,22,60,.45)", zIndex:200, display:"flex", alignItems:"center", justifyContent:"center", padding:16 }} onClick={closeOutside ? onClose : undefined}>
       <div style={{ background:C.card, borderRadius:18, boxShadow:C.shadowMd, width:"100%", maxWidth:width, maxHeight:"90vh", overflow:"auto" }} onClick={e=>e.stopPropagation()}>
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"18px 24px", borderBottom:`1px solid ${C.border}` }}>
           <span style={{ fontFamily:C.jp, fontWeight:700, fontSize:16, color:C.text }}>{title}</span>
@@ -3456,6 +3456,169 @@ function SearchModal({ items, onClose }) {
 // ═══════════════════════════════════════════════════════════════
 // Report Modal（月次損益レポート）
 // ═══════════════════════════════════════════════════════════════
+const costColumns = "ebay_order_id,item_id,sku,country,shipping_jpy,duty_jpy,ship_date,trackcode,note".split(",");
+const costEligible = i => i.status === "sold" || i.status === "returned";
+const costEmpty = v => v == null || v === "";
+
+function parseCostCsv(text) {
+  const lines = text.replace(/^\uFEFF/,"").split("\n").filter(line => line !== "" && line !== "\r");
+  const records = lines.map(line => {
+    const fields = [];
+    let value = "", quoted = false, closed = false;
+    for (const c of line.replace(/\r$/,"")) {
+      if (quoted) {
+        if (c === '"') { quoted = false; closed = true; }
+        else value += c;
+      } else if (c === ",") {
+        fields.push(value);
+        value = "";
+        closed = false;
+      } else if (c === '"' && (closed || !value)) {
+        if (closed) value += '"';
+        quoted = true;
+        closed = false;
+      } else if (closed || c === '"') throw Error("CSV");
+      else value += c;
+    }
+    if (quoted) throw Error("CSV");
+    return [...fields,value];
+  });
+  const headers = records.shift() || [];
+  const indexes = costColumns.map(key => headers.indexOf(key));
+  if (indexes.includes(-1)) throw Error("CSV");
+  return records.map(fields => {
+    if (fields.length !== headers.length) throw Error("CSV");
+    return Object.fromEntries(costColumns.map((key,i) => [key,fields[indexes[i]]]));
+  });
+}
+
+function planCostImport(items, rows) {
+  const sold = items.filter(costEligible);
+  const leaders = new Map(sold.filter(i=>i.isBundleLeader).map(i=>[i.bundleGroupId,i]));
+  const candidates = sold.map(i => ({
+    source:i,
+    target:i.bundleGroupId && !i.isBundleLeader ? leaders.get(i.bundleGroupId) : i,
+    ids:[String(i.ebayListingItemId || ""), i.ebayUrl?.match(/\/itm\/(?:[^/?#]+\/)?(\d{9,})(?=[/?#]|$)/)?.[1]].filter(Boolean),
+    sku:String(i.auctRevoId ?? "").trim()
+  })).filter(c=>c.target);
+
+  const hits = new Map();
+  const plans = rows.map(row => {
+    const {shipping_jpy:shipping,duty_jpy:duty,ebay_order_id:order,item_id:id} = row;
+    const skip = reason => ({row,kind:"入れない",reason});
+    if (!shipping && !duty) return {row,kind:"明細がまだの行"};
+    if ([shipping,duty].some(v=>v && !/^\d+$/.test(v))) return skip("金額の形が違う");
+    if (shipping && Number(shipping) === 0) return skip("送料が0");
+
+    const sku = row.sku.trim();
+    const idMatch = c => !!id && c.ids.includes(id);
+    const skuMatch = c => !!sku && c.sku === sku;
+    const matches = c => idMatch(c) || skuMatch(c);
+    const sameOrder = candidates.filter(c=>order && String(c.source.ebayOrderId ?? "") === order);
+    if (!sameOrder.length) {
+      const names = [...new Set(candidates.filter(matches).map(c=>c.target.productName).filter(Boolean))];
+      return skip("注文番号で当たらない" + (names.length ? "　候補："+names.join("、") : ""));
+    }
+    const unique = list => [...new Map(list.map(c=>[c.target.id,c.target])).values()];
+    const targets = unique(sameOrder);
+    const resolved = targets.length === 1 ? targets : unique(sameOrder.filter(matches));
+    if (resolved.length !== 1) return skip("同じ注文番号のアイテムが決まらない");
+    const item = resolved[0];
+    hits.set(item.id,(hits.get(item.id)||0)+1);
+    const group = sameOrder.filter(c=>c.target.id === item.id);
+    const wrongId = id && group.some(c=>c.ids.length) && !group.some(idMatch);
+    const wrongSku = sku && group.some(c=>c.sku) && !group.some(skuMatch);
+    if (wrongId && wrongSku) return {...skip("番号が食い違う"),item};
+    if ((row.country === "US") !== (item.destination === "us") || (duty && item.destination !== "us"))
+      return {...skip("宛先が食い違う"),item};
+
+    const patch = {};
+    const add = (field,flag,value) => {
+      if (value === "") return;
+      if (costEmpty(item[field]) || Number(item[field]) !== Number(value)) patch[field] = value;
+      if (!item[flag]) patch[flag] = true;
+    };
+    add("intlShipping","shippingConfirmed",shipping);
+    add("actualDdpFee","ddpConfirmed",duty);
+    const kind = patch.intlShipping || patch.actualDdpFee ? "入れる" :
+      Object.keys(patch).length ? "確定の印だけ" : "変わらない";
+    return {row,item,patch,kind,warning:wrongId ? "Item ID が違う" : wrongSku ? "SKU が違う" : ""};
+  });
+  return plans.map(p=>p.item && hits.get(p.item.id)>1
+    ? {row:p.row,kind:"入れない",reason:"同じアイテムに2行"} : p);
+}
+
+function costMonths(items) {
+  const months = new Map();
+  for (const i of items) {
+    if (!costEligible(i) || (i.bundleGroupId && !i.isBundleLeader) || !i.saleDate) continue;
+    const month = i.saleDate.slice(0,7);
+    const counts = months.get(month) || [0,0,0,0];
+    counts[0]++;
+    if (!i.shippingConfirmed) counts[1]++;
+    if (i.destination === "us") {
+      counts[2]++;
+      if (!i.ddpConfirmed) counts[3]++;
+    }
+    months.set(month,counts);
+  }
+  return [...months].sort(([a],[b])=>b.localeCompare(a));
+}
+
+function CostTable({headers,rows}) {
+  const cell = {padding:"8px 6px",borderBottom:"1px solid "+C.border,textAlign:"left",overflowWrap:"anywhere"};
+  return <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,color:C.text}}>
+    <thead><tr>{headers.map(h=><th key={h} style={{...cell,background:C.surface,position:"sticky",top:0}}>{h}</th>)}</tr></thead>
+    <tbody>{rows.map((row,i)=><tr key={i}>{row.map((value,j)=><td key={j} style={cell}>{value}</td>)}</tr>)}</tbody>
+  </table>;
+}
+
+function CostReport({items}) {
+  return <>
+    <h3 style={{fontSize:14,margin:"24px 0 8px"}}>送料・関税の確定の状況</h3>
+    <CostTable headers={["売却月","売れた件数","送料が未確定","アメリカ向け","うち関税が未確定"]}
+      rows={costMonths(items).map(([month,counts])=>[month+(!counts[1]&&!counts[3]?" ✅":""),...counts])}/>
+  </>;
+}
+
+function CostImportModal({plans,onApply,onClose}) {
+  const kinds = ["入れる","確定の印だけ","変わらない","入れない","明細がまだの行"];
+  const groups = kinds.map(kind=>plans.filter(p=>p.kind===kind));
+  const [changes,flags,unchanged,rejected] = groups;
+  const updates = new Map([...changes,...flags].map(p=>[p.item.id,p.patch]));
+  const amount = (p,field) => {
+    if (!(field in p.patch)) return "—";
+    const old = p.item[field];
+    const before = !costEmpty(old) ? "¥"+old : field==="actualDdpFee"
+      ? "（見込み "+yen((p.item.ddpSurcharge||0)*(p.item.exchangeRate??158))+"）" : "—";
+    return before+" → ¥"+p.patch[field];
+  };
+  return <Modal title="💴 実費取込の確認" width={920} onClose={onClose} closeOutside={false}>
+    <div style={{display:"flex",flexWrap:"wrap",gap:14,fontSize:13,fontWeight:700}}>
+      {groups.map((g,i)=><span key={i} style={{color:i===3&&g.length?C.red:C.text}}>{kinds[i]} {g.length}行</span>)}
+    </div>
+    <div style={{maxHeight:"52vh",overflow:"auto",margin:"16px 0"}}>
+      {[changes,flags,unchanged].map((list,i)=>list.length>0 &&
+        <details key={i} open={i===0 || list.some(p=>p.warning)} style={{marginBottom:12}}>
+          <summary style={{cursor:"pointer",fontSize:13,fontWeight:700}}>{kinds[i]}（{list.length}行）</summary>
+          <CostTable headers={["発送日","商品名","送料","関税","note"]} rows={list.map(p=>[
+            p.row.ship_date,<>{p.item.productName}{p.warning && <small style={{display:"block",color:C.red}}>{p.warning}</small>}</>,
+            amount(p,"intlShipping"),amount(p,"actualDdpFee"),p.row.note && <mark style={{background:"#fff1a8"}}>{p.row.note}</mark>
+          ])}/>
+        </details>)}
+      {rejected.length>0 && <>
+        <strong style={{fontSize:13,color:C.red}}>入れない</strong>
+        <CostTable headers={["発送日","ebay_order_id","sku","理由"]} rows={rejected.map(({row,reason})=>[row.ship_date,row.ebay_order_id,row.sku,reason])}/>
+      </>}
+    </div>
+    <p style={{fontSize:13,marginBottom:12}}>ほかのタブでこのアプリを開いていたら、先に閉じてください</p>
+    <div style={{display:"flex",justifyContent:"end",gap:8}}>
+      <button style={btnS("secondary")} onClick={onClose}>やめる</button>
+      <button style={btnS("primary",{opacity:updates.size?1:.5})} disabled={!updates.size} onClick={()=>onApply(updates)}>取り込む</button>
+    </div>
+  </Modal>;
+}
+
 function ReportModal({ items, onClose }) {
   const [filterYear, setFilterYear] = useState("all");
   const isSold = i => !!(i.saleDate && !i.saleDate.startsWith("1900"));
@@ -3568,6 +3731,7 @@ function ReportModal({ items, onClose }) {
           </tbody>
         </table>
       </div>
+      <CostReport items={items}/>
     </Modal>
   );
 }
@@ -4076,10 +4240,31 @@ function DesktopTable({ items, selectedId, selectedBundleId, onRowClick, onBundl
 // ═══════════════════════════════════════════════════════════════
 // Desktop App Layout
 // ═══════════════════════════════════════════════════════════════
-function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
+function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
   const [selectedId, setSelectedId] = useState(null);
   const [selectedBundleGroupId, setSelectedBundleGroupId] = useState(null);
   const [formKey, setFormKey]       = useState(0);
+  const [costRows,setCostRows] = useState(null);
+  const costPlans = useMemo(()=>costRows && planCostImport(items,costRows),[items,costRows]);
+  const readCosts = async e => {
+    const input = e.target;
+    const file = input.files[0];
+    if (!file) return;
+    try {
+      setCostRows(parseCostCsv(await file.text()));
+    } catch {
+      showToast("CSV の形が違います");
+    } finally {
+      input.value = "";
+    }
+  };
+  const applyCosts = updates => {
+    onCostImport(updates);
+    setSyncedItem(null);
+    setFormKey(k=>k+1);
+    setCostRows(null);
+    showToast("実費取込："+updates.size+"件を更新しました");
+  };
   const [syncedItem, setSyncedItem] = useState(null);
   const [panelW, setPanelW]         = useState(480);
   const [dragging, setDragging]     = useState(false);
@@ -4213,6 +4398,13 @@ function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onReli
           {ebayAuth?.accessToken && ebayAuth?.tokenExpiry > Date.now() && (
             <button onClick={()=>setShowSync(true)} style={btnS("secondary",{fontSize:12,padding:"5px 14px",color:C.green,borderColor:`${C.green}40`})}>🔄 同期</button>
           )}
+          <label style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}
+            onClick={e=>{
+              if (selectedId || selectedBundleGroupId) {
+                e.preventDefault();
+                showToast("開いているアイテムを閉じてから（キャンセルか『新規追加』を押す）");
+              }
+            }}>💴 実費取込<input type="file" accept=".csv" onChange={readCosts} style={{display:"none"}}/></label>
           <label style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}>📥 取込<input type="file" accept=".json" onChange={onImport} style={{display:"none"}}/></label>
           {items.length>0&&<button onClick={onExport} style={btnS("secondary",{fontSize:12,padding:"5px 14px"})}>📤 出力</button>}
           <button onClick={openNewForm} style={btnS("primary",{fontSize:13,padding:"5px 16px"})}><Plus size={13}/> 新規追加</button>
@@ -4336,6 +4528,7 @@ function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onReli
 
       {returnItem  && <ReturnModal item={returnItem} onConfirm={onReturnConfirm} onClose={()=>setReturnItem(null)}/>}
       {splitItem   && <SplitModal item={splitItem} stockBase={splitItem.relistFromId ? makeStockValue(items)(splitItem) - (+splitItem.storageShipping||0) : null} onConfirm={onSplitConfirm} onClose={()=>setSplitItem(null)}/>}
+      {costPlans && <CostImportModal plans={costPlans} onClose={()=>setCostRows(null)} onApply={applyCosts}/>}
       {showReport  && <ReportModal items={items} onClose={()=>setShowReport(false)}/>}
       {showSearch  && <SearchModal items={items} onClose={()=>setShowSearch(false)}/>}
       {showSync    && <EbaySyncModal items={items} ebayAuth={ebayAuth} settings={settings} adRateMap={adRateMap} onAdRateMapChange={setAdRateMap} onClose={()=>setShowSync(false)} onApply={item=>{ onSave(item); setSyncedItem(item); setSelectedId(item.id); setSelectedBundleGroupId(null); setFormKey(k=>k+1); setShowRight(true); }}/>}
@@ -4609,6 +4802,17 @@ function App() {
     };
     r.readAsText(file); e.target.value="";
   };
+  const handleCostImport = updates => {
+    const now = new Date();
+    const pad = n=>String(n).padStart(2,"0");
+    const date = [now.getFullYear(),pad(now.getMonth()+1),pad(now.getDate())].join("-");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(items,null,2)],{type:"application/json"}));
+    a.download = "ebay_data_実費取込前_"+date+"_"+pad(now.getHours())+pad(now.getMinutes())+".json";
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    setItems(prev=>prev.map(i=>updates.has(i.id) ? {...i,...updates.get(i.id)} : i));
+  };
   const handleExport = () => {
     const a=document.createElement("a");
     a.href=URL.createObjectURL(new Blob([JSON.stringify(items,null,2)],{type:"application/json"}));
@@ -4648,7 +4852,7 @@ function App() {
         onCreateBundle={handleCreateBundle} onBundleSaveEdit={handleBundleSaveEdit}
         onBundleDissolve={handleBundleDissolve} onBundleAddMember={handleBundleAddMember}
         onSplit={setSplitItem} onSplitConfirm={handleSplitConfirm}
-        onImport={handleImport} onExport={handleExport}
+        onCostImport={handleCostImport} onImport={handleImport} onExport={handleExport}
         returnItem={returnItem}   setReturnItem={setReturnItem}
         splitItem={splitItem}     setSplitItem={setSplitItem}
         settings={settings}       onSettingsChange={setSettings}
