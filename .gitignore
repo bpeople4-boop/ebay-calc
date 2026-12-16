@@ -1,1 +1,10 @@
 eBay-OrdersReport-*.csv
+ebay_data_*.json
+*.docx
+Claude outputs/
+*.xlsx
+*.pdf
+*.csv
+!data/titles.csv
+tagheuer-3f9a2c_1.html
+*.json
