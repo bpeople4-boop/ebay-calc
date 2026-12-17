@@ -29,7 +29,10 @@
 
     /* ── Form panel ── */
     .fpanel{flex:1.1;min-width:380px;display:flex;flex-direction:column;border-right:1px solid var(--bdr)}
-    .fpanel-header{padding:9px 18px;border-bottom:1px solid var(--bdr);background:var(--surf);display:flex;align-items:center;gap:10px;flex-shrink:0;min-height:40px}
+    .candidate-table{width:100%;min-width:850px;border-collapse:collapse;text-align:left}
+    .candidate-table td,.candidate-table th{padding:7px;border-bottom:1px solid var(--bdr);overflow-wrap:anywhere}
+    .candidate-table td:last-child{width:145px}
+    .fpanel-header{flex-wrap:wrap;padding:9px 18px;border-bottom:1px solid var(--bdr);background:var(--surf);display:flex;align-items:center;gap:10px;flex-shrink:0;min-height:40px}
     .fhtxt{font-size:13px;font-weight:600;color:var(--acc);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .hbtn{width:30px;height:30px;border:1px solid var(--bdr);border-radius:6px;background:var(--surf2);color:var(--txt);cursor:pointer;font-size:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
     .hbtn:hover{border-color:var(--acc);color:var(--acc)}
@@ -1240,6 +1243,52 @@ function ReadEditor({extras,refs,onAdd,onUpdate,onRemove,onChat,getWarning}) {
   );
 }
 
+const normalizeRevoId=v=>String(v).normalize('NFKC').replace(/\s+/g,'');
+
+function watchCondition(cond){
+  if(cond==='Exc+5') return {csv:'USED',edit:'入力済み（Pre-owned - Good）'};
+  if(cond==='For parts or repair') return {csv:'FOR_PARTS_OR_NOT_WORKING',edit:'入力済み'};
+  const grade=['Top MINT','MINT','Near MINT'].includes(cond)?'Excellent':'Fair';
+  return {csv:'',edit:'Pre-owned - '+grade,grade};
+}
+
+function csvCell(value){
+  const str=String(value ?? '');
+  return /[,"\r\n]/.test(str)?'"'+str.replaceAll('"','""')+'"':str;
+}
+
+function buildDraftCsv(items){
+  const keys=[...new Set(items.flatMap(s=>s.specRows.map(p=>p.key)))].filter(k=>k!=='UPC');
+  const lines=[
+    '#INFO,Version=0.0.2,Template= eBay-draft-listings-template_US,,,,,,,,',
+    '#INFO Action and Category ID are required fields. 1) Set Action to Draft 2) Please find the category ID for your listings here: https://pages.ebay.com/sellerinformation/news/categorychanges.html,,,,,,,,,,',
+    '"#INFO After you\'ve successfully uploaded your draft from the Seller Hub Reports tab, complete your drafts to active listings here: https://www.ebay.com/sh/lst/drafts",,,,,,,,,,',
+    '#INFO,,,,,,,,,,',
+    'Action(SiteID=US|Country=US|Currency=USD|Version=1193|CC=UTF-8),Custom label (SKU),Category ID,Title,UPC,Price,Quantity,Item photo URL,Condition ID,Description,Format'
+      +keys.map(k=>','+csvCell('C:'+k)).join('')
+  ];
+  for(const item of items){
+    const values=new Map(item.specRows.map(p=>[p.key,p.value]));
+    lines.push(['Draft',item.revoId,'31387',item.title,'Does not apply',item.listPriceUsd,'1',
+      item.photos.join('|'),watchCondition(item.cond).csv,item.html.replace(/[\r\n]/g,''),'FixedPrice',
+      ...keys.map(k=>{
+        const v=values.get(k) ?? '';
+        return k==='Features'?v.replaceAll(', ','|'):v;
+      })].map(csvCell).join(','));
+  }
+  return lines.join('\r\n')+'\r\n';
+}
+
+function downloadDraftCsv(items){
+  const stamp=new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','_');
+  const link=document.createElement('a');
+  link.download='ebay_drafts_'+stamp+'.csv';
+  link.href=URL.createObjectURL(new Blob([buildDraftCsv(items)],{type:'text/csv;charset=utf-8'}));
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+}
+
+
 function App() {
   const [rtab,setRtab]=useState('html');
   const [category,setCategory]=useState('camera');
@@ -1325,7 +1374,13 @@ function App() {
   const [savedToast,setSavedToast]=useState(false);
   const [showDraftModal,setShowDraftModal]=useState(false);
   const [draftSearch,setDraftSearch]=useState('');
-  const [draftList,setDraftList]=useState([]);
+  const [revoId,setRevoId]=useState('');
+  const [listPriceUsd,setListPriceUsd]=useState('');
+  const [draftReady,setDraftReady]=useState(null);
+  const [draftCreatedAt,setDraftCreatedAt]=useState(null);
+  const [candidateIds,setCandidateIds]=useState(null);
+  const [csvMessage,setCsvMessage]=useState('');
+  const toastTimer=useRef(null);
   const [apiKeyModalOpen,setApiKeyModalOpen]=useState(false);
   const [apiKeyInput,setApiKeyInput]=useState(localStorage.getItem(API_KEY_STORAGE_KEY) || '');
   const [specPasteText,setSpecPasteText]=useState('');
@@ -1379,13 +1434,30 @@ function App() {
     }
   };
 
+  const [draftList,setDraftList]=useState(readDrafts);
+  const showSaveToast=(message,error=false)=>{
+    clearTimeout(toastTimer.current);
+    setSavedToast({message,error});
+    toastTimer.current=setTimeout(()=>setSavedToast(null),error?6000:2200);
+  };
   const writeDrafts=drafts=>{
-    localStorage.setItem(LISTING_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-    setDraftList(drafts);
+    try{
+      localStorage.setItem(LISTING_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+      setDraftList(drafts);
+      return true;
+    }catch(e){
+      showSaveToast('保存できませんでした（容量がいっぱいかもしれません。古い下書きを消してください）',true);
+      return false;
+    }
+  };
+  const saveOne=(draft,drafts)=>{
+    const exists=drafts.some(x=>x.id===draft.id);
+    return writeDrafts(exists?drafts.map(x=>x.id===draft.id?draft:x):[draft,...drafts]);
   };
 
   const collectDraftState=(id=currentDraftId)=>({
     id,
+    revoId:normalizeRevoId(revoId),listPriceUsd,draftReady,draftCreatedAt,
     savedAt:new Date().toISOString(),
     label:`${brand} ${model}`.trim() || '（未入力）',
     photos:photos.filter(p=>p.cloudinaryUrl).map(p=>({cloudinaryUrl:p.cloudinaryUrl})),
@@ -1404,6 +1476,10 @@ function App() {
   };
 
   const applyDraft=draft=>{
+    setRevoId(draft.revoId ?? '');
+    setListPriceUsd(draft.listPriceUsd ?? '');
+    setDraftReady(draft.draftReady ?? null);
+    setDraftCreatedAt(draft.draftCreatedAt ?? null);
     setEbayDraftUrl(typeof draft.ebayDraftUrl==='string' ? draft.ebayDraftUrl : '');
     setEbaySendMsg('');
     setEbaySendErr(false);
@@ -1471,15 +1547,29 @@ function App() {
     const id=currentDraftId ?? Date.now();
     const draft=collectDraftState(id);
     const drafts=readDrafts();
-    const exists=drafts.some(x=>x.id===id);
-    const next=exists ? drafts.map(x=>x.id===id ? draft : x) : [draft, ...drafts];
-    writeDrafts(next);
+    draft.draftCreatedAt=drafts.find(x=>x.id===id)?.draftCreatedAt ?? draftCreatedAt;
+    if(draftReady){
+      const {at,...previous}=draftReady;
+      const now=isWatch?buildReadySnapshot():null;
+      if(JSON.stringify(previous)!==JSON.stringify(now)) draft.draftReady=null;
+      if(now) draft.html=now.html;
+    }
+    if(!saveOne(draft,drafts)) return;
+    if(isWatch && draftReady) setHtml(draft.html);
+    setDraftReady(draft.draftReady);
+    setDraftCreatedAt(draft.draftCreatedAt);
     setCurrentDraftId(id);
-    setSavedToast('保存しました');
-    setTimeout(()=>setSavedToast(null),2000);
+    showSaveToast(draftReady && !draft.draftReady?'準備完了を外しました（直したため）':'保存しました');
   };
 
   const handleClear=()=>{
+    setRevoId('');
+    setListPriceUsd('');
+    setWFeature('');
+    setWCrystalOn(true);
+    setNoCharger(false);
+    setDraftReady(null);
+    setDraftCreatedAt(null);
     setEbayDraftUrl('');
     setEbaySendMsg('');
     setEbaySendErr(false);
@@ -1553,7 +1643,7 @@ function App() {
   };
 
   const handleDeleteDraft=id=>{
-    writeDrafts(readDrafts().filter(x=>x.id!==id));
+    if(!writeDrafts(readDrafts().filter(x=>x.id!==id))) return;
     if(currentDraftId===id) setCurrentDraftId(null);
   };
 
@@ -1922,11 +2012,13 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     openChatGPT(chatText);
   };
 
+  const buildWatchHtmlNow=()=>genWatchHTML({wReadOn,wReadExtras,title:(finalTitleInput.trim() || ebayTitle),cond,model,wRefNumber,wSerial,wCaseChoice,wCaseExtras,wCrystalExtras,wCrystalOn,wBeltChoice,wBeltExtras,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount});
+
   const handleGenerate=async()=>{
     setGenBusy(true); setRtab('html');
     try{
       setHtml(isWatch
-        ? genWatchHTML({wReadOn,wReadExtras,title:(finalTitleInput.trim() || ebayTitle),cond,model,wRefNumber,wSerial,wCaseChoice,wCaseExtras,wCrystalExtras,wCrystalOn,wBeltChoice,wBeltExtras,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount})
+        ? buildWatchHtmlNow()
         : genHTML({title:(finalTitleInput.trim() || ebayTitle),pType,cond,condFree,serialBody,serialLens,hasLensSerial,appChoice,appExtras,lensOp,finOp,funcDef,funcCus,lensExtras,finExtras,funcExtras,bundles,noCharger,lensOpen,finderOpen,readOn:specials.includes('READ'),readExtras}));
     }finally{setGenBusy(false);}
   };
@@ -2250,6 +2342,80 @@ Style: choose from the allowed values only. Never use words from the model name.
   };
   const parsedEbayDraft = parseEbayDraftUrl(ebayDraftUrl);
   const confirmedEbayTitle = finalTitleConfirmed ? (ebayTitle || finalTitleInput).trim() : '';
+  const readyPhotos=photos.filter(p=>p.cloudinaryUrl).map(p=>p.cloudinaryUrl);
+  const readyReasons=[];
+  if(isWatch){
+    if(!confirmedEbayTitle) readyReasons.push('タイトルを確定してください');
+    if((ebayTitle || finalTitleInput).trim().length>80) readyReasons.push('タイトルは80字以内にしてください');
+    if(!readyPhotos.length || readyPhotos.length>24) readyReasons.push('写真は1〜24枚にしてください');
+    if(photosReading>0) readyReasons.push('写真を読み込み中です');
+    if(photos.some(p=>p.uploading)) readyReasons.push('写真をアップロード中です');
+    if(photos.some(p=>p.error)) readyReasons.push('エラーの写真があります');
+    if(!normalizeRevoId(revoId)) readyReasons.push('管理番号を入力してください');
+    if(!CONDITIONS.includes(cond)) readyReasons.push('状態を選んでください');
+    if(!specPairs.length) readyReasons.push('Item Specifics を入力してください');
+    for(const [key,count] of specKeyCounts) if(count>1) readyReasons.push('項目名が重複しています：'+key);
+    if(listPriceUsd && !/^\d+(\.\d{1,2})?$/.test(listPriceUsd)) readyReasons.push('出品価格は半角数字で小数第2位まで入力してください');
+  }
+  const buildReadySnapshot=()=>({
+    title:confirmedEbayTitle,html:buildWatchHtmlNow(),cond,revoId:normalizeRevoId(revoId),listPriceUsd,
+    photos:readyPhotos,
+    specRows:specPairs.map((p,i)=>({
+      key:p.key,value:p.kind==='look' || p.kind==='blank' || (getSpecAi(p) && !isSpecChecked(i))?'':p.value
+    }))
+  });
+  const handleReady=()=>{
+    if(!isWatch || readyReasons.length) return;
+    const id=currentDraftId ?? Date.now();
+    const snapshot={at:new Date().toISOString(),...buildReadySnapshot()};
+    const draft={...collectDraftState(id),html:snapshot.html,draftReady:snapshot,draftCreatedAt:null};
+    if(!saveOne(draft,readDrafts())) return;
+    setHtml(snapshot.html);
+    setDraftReady(snapshot);
+    setDraftCreatedAt(null);
+    setCurrentDraftId(id);
+    showSaveToast('準備完了にしました');
+  };
+
+  const candidates=draftList.filter(d=>d.category==='watch' && d.draftReady && !d.draftCreatedAt);
+  const created=draftList.filter(d=>d.draftCreatedAt);
+  const recentCreated=created.filter(d=>d.category==='watch')
+    .sort((a,b)=>b.draftCreatedAt.localeCompare(a.draftCreatedAt)).slice(0,20);
+  const selected=candidates.filter(d=>candidateIds?.includes(d.id));
+  const items=selected.map(d=>d.draftReady);
+  const csvErrors=[];
+  if(candidateIds){
+    if(!items.length) csvErrors.push('品をチェックしてください');
+    const used=new Set(created.map(d=>d.draftReady?.revoId ?? d.revoId));
+    for(const item of items){
+      const label=item.revoId+' '+item.title;
+      if(items.some(other=>other!==item && other.revoId===item.revoId)) csvErrors.push('管理番号が重複：'+label);
+      if(used.has(item.revoId)) csvErrors.push('同じ管理番号が作成済み：'+label);
+    }
+  }
+  const handleCsv=()=>{
+    if(csvErrors.length) return;
+    downloadDraftCsv(items);
+    setCsvMessage('CSV を作りました（'+items.length+'品）。Seller Hub の Reports → Uploads で上げてください。上げたら、下書きの一覧で確かめてから『作成済みにする』を押してください');
+  };
+  const updateDraftFlags=(ids,patch)=>{
+    const next=readDrafts().map(d=>ids.includes(d.id)?{...d,...patch}:d);
+    if(!writeDrafts(next)) return;
+    if(ids.includes(currentDraftId)){
+      const current=next.find(d=>d.id===currentDraftId);
+      setDraftReady(current?.draftReady ?? null);
+      setDraftCreatedAt(current?.draftCreatedAt ?? null);
+    }
+    setCandidateIds(prev=>prev.filter(id=>!ids.includes(id)));
+    setCsvMessage('');
+  };
+  const markCreated=ids=>{
+    if(confirm('eBay の下書きの一覧で、この管理番号の下書きがあるのを確かめましたか？')){
+      updateDraftFlags(ids,{draftCreatedAt:new Date().toISOString()});
+    }
+  };
+
+
   const ebaySendDisabledReason = !parsedEbayDraft ? '下書きのアドレスを貼ってください'
     : !confirmedEbayTitle ? 'タイトルを確定してください'
     : !specPairs.length ? 'Item Specifics の一覧がありません'
@@ -2447,7 +2613,53 @@ Style: choose from the allowed values only. Never use words from the model name.
 
   return (
     <div id="root">
-      {savedToast&&<div className="toast">{savedToast}</div>}
+      {savedToast&&<div className="toast" style={{background:savedToast.error?"var(--red)":undefined}}>{savedToast.message}</div>}
+      {candidateIds&&(
+        <div className="draft-overlay">
+          <div className="draft-modal" style={{width:'min(1250px,100%)',padding:18,gap:12,fontSize:13}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <strong>下書き候補（{items.length}品選択中）</strong>
+              <button className="btn bsm" onClick={()=>setCandidateIds(null)}>閉じる</button>
+            </div>
+            <div style={{overflow:'auto'}}>
+              <b>{['Excellent','Fair'].map(g=>g+' を選ぶ品 '+items.filter(s=>watchCondition(s.cond).grade===g).length).join('／')}</b>
+              <p>Exc+5 でもほぼ無傷なら、eBay で Excellent に直す<br/>Brand など必須の項目が空の品は、eBay で入れる</p>
+              <table className="candidate-table">
+                <thead><tr>{['選択','写真','タイトル／管理番号','状態 → CSV／Seller Hub 一括編集','枚数','価格','準備完了日時','操作'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+                <tbody>{candidates.map(({id,draftReady:s})=>{
+                  const c=watchCondition(s.cond);
+                  return <tr key={id}>
+                    <td><input type="checkbox" aria-label={s.revoId} checked={candidateIds.includes(id)} onChange={e=>{
+                      setCandidateIds(e.target.checked?[...candidateIds,id]:candidateIds.filter(x=>x!==id));
+                      setCsvMessage('');
+                    }}/></td>
+                    <td><img width="56" height="56" style={{objectFit:'cover'}} src={s.photos[0]} alt=""/></td>
+                    <td>{s.title}<br/><b>{s.revoId}</b></td>
+                    <td>{s.cond} → {c.csv || '空'}<br/>{c.edit}</td>
+                    <td>{s.photos.length}</td><td>{s.listPriceUsd?'$'+s.listPriceUsd:'—'}</td>
+                    <td>{new Date(s.at).toLocaleString('ja-JP')}</td>
+                    <td><button className="btn bblu bsm" onClick={()=>markCreated([id])}>作成済みにする</button>
+                      <button className="btn bsm" onClick={()=>updateDraftFlags([id],{draftReady:null})}>準備完了を外す</button></td>
+                  </tr>;
+                })}</tbody>
+              </table>
+              {csvErrors.map((msg,i)=><div key={i} style={{color:'var(--red)'}}>{msg}</div>)}
+              <div style={{display:'flex',gap:10,margin:'12px 0',flexWrap:'wrap'}}>
+                <button className="btn bprim" disabled={!!csvErrors.length} onClick={handleCsv}>下書き依頼（CSV を作る）</button>
+                <button className="btn bblu" disabled={!items.length} onClick={()=>markCreated(selected.map(d=>d.id))}>チェックした品を作成済みにする</button>
+              </div>
+              {csvMessage&&<p role="status">{csvMessage}</p>}
+              <div style={{opacity:0.72}}>
+                <b>作成済み（最新20件）</b>
+                {recentCreated.map(d=><div key={d.id} style={{marginTop:8}}>
+                  {new Date(d.draftCreatedAt).toLocaleString('ja-JP')}　{d.draftReady?.revoId ?? d.revoId}　{d.draftReady?.title ?? d.ebayTitle}　
+                  <button className="btn bsm" onClick={()=>updateDraftFlags([d.id],{draftCreatedAt:null})}>作成済みを外す</button>
+                </div>)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {showDraftModal&&(
         <div className="draft-overlay">
           <div className="draft-modal">
@@ -2523,6 +2735,10 @@ Style: choose from the allowed values only. Never use words from the model name.
           <button className="hbtn" onClick={handleSave} title="保存">💾</button>
           <button className="hbtn" onClick={handleClear} title="クリア">C</button>
           <button className="hbtn" onClick={openDraftModal} title="検索">⌕</button>
+          <button className="hbtn" style={{width:'auto',padding:'0 7px'}} onClick={()=>{
+            setCandidateIds(candidates.map(d=>d.id));
+            setCsvMessage('');
+          }}>下書き候補（{candidates.length}）</button>
           <button className="hbtn" onClick={()=>setApiKeyModalOpen(true)} title="APIキー設定">⚙</button>
         </div>
         <div className="fcontent">
@@ -2797,6 +3013,8 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div className="input-label">Brand</div><input type="text" value={brand} onChange={e=>setBrand(e.target.value)} placeholder="RADO / SEIKO / Longines ..." />
               <div className="input-label">Line / SubModel</div><input type="text" value={model} onChange={e=>setModel(e.target.value)} placeholder="DiaStar" />
               <div className="input-label">Reference Number</div><input type="text" value={wRefNumber} onChange={e=>setWRefNumber(e.target.value)} />
+              <label className="input-label">管理番号（オークレボ）<input type="text" value={revoId} onChange={e=>setRevoId(e.target.value)} onBlur={()=>setRevoId(normalizeRevoId(revoId))}/></label>
+              <label className="input-label">出品価格（ドル・任意）<input type="text" inputMode="decimal" value={listPriceUsd} onChange={e=>setListPriceUsd(e.target.value)}/></label>
               <div className="input-label" style={{marginTop:8}}>特徴ワード（自由入力）</div><input type="text" value={wFeature} onChange={e=>setWFeature(e.target.value)} placeholder="5 Colors Change Belts" />
               <div className="input-label">サイズ</div><div className="chklist">{WATCH_SLOT_PRESETS.size.map(x=><div key={x} className={`chkbtn ${wSlotSize===x?'on':''}`} onClick={()=>setWSlotSize(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotSize} onChange={e=>setWSlotSize(e.target.value)} onBlur={()=>setWSlotSize(p=>normalizeMm(p))} placeholder="28（mmは省略可）" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>ダイアル色</div><div className="chklist">{WATCH_SLOT_PRESETS.dial.map(x=><div key={x} className={`chkbtn ${wSlotDial===x?'on':''}`} onClick={()=>setWSlotDial(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotDial} onChange={e=>setWSlotDial(e.target.value)} placeholder="Gold Dial" style={{marginTop:4}} />
@@ -2863,7 +3081,11 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div style={{display:'flex',justifyContent:'flex-end',alignItems:'center',gap:8,flexShrink:0,marginTop:12}}>
                 {genBusy&&<span style={{display:'flex',alignItems:'center',gap:5,color:'var(--mut)',fontSize:12}}><span className="spin"></span>AI処理中...</span>}
                 <button className="btn bprim" onClick={handleGenerate} disabled={genBusy}>🤖 HTML生成</button>
+                {isWatch&&<button className="btn bblu" disabled={!!readyReasons.length} onClick={handleReady}>作成準備完了</button>}
               </div>
+              {isWatch&&readyReasons.length>0&&<div style={{color:'var(--red)',fontSize:12,flexShrink:0}}>
+                {readyReasons.map(msg=><div key={msg}>{msg}</div>)}
+              </div>}
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0}}>
                 <span style={{fontSize:11,color:'var(--mut)'}}>eBayの説明欄（HTMLモード）に貼り付け</span>
                 <div style={{display:'flex',gap:7,alignItems:'center'}}>
