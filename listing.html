@@ -1273,7 +1273,7 @@ function buildDraftCsv(items){
       item.photos.join('|'),watchCondition(item.cond).csv,item.html.replace(/[\r\n]/g,''),'FixedPrice',
       ...keys.map(k=>{
         const v=values.get(k) ?? '';
-        return k==='Features'?v.replaceAll(', ','|'):v;
+        return (k==='Features'||k==='Case Color')?v.replaceAll(', ','|'):v;
       })].map(csvCell).join(','));
   }
   return lines.join('\r\n')+'\r\n';
@@ -1289,7 +1289,145 @@ function downloadDraftCsv(items){
 }
 
 
+const GALLERY_BRAND_NAMES={
+  __proto__:null, bvlgari:['Bvlgari'], dior:['Dior'], fendi:['Fendi'], gucci:['Gucci'],
+  hamilton:['Hamilton'], hermes:['Hermes','HERMÈS'], longines:['Longines'], omega:['OMEGA'],
+  oris:['Oris'], rado:['Rado'], seiko:['Seiko'], 'tag heuer':['TAG Heuer']
+};
+const GALLERY_LINES={
+  アルミニウム:'Aluminium', Hウォッチ:'Heure H', クリッパー:'Clipper', ケリー:'Kelly', ラリー:'Rallye',
+  'D48 オクタゴン':'Octagon', ポインターデイト:'Pointer Date', バルボア:'Balboa',
+  'フローレンス（後期）':'Florence','ディアスター（前期）':'DiaStar','ディアスター（後期）':'DiaStar',
+  ゴールデンホース:'Golden Horse', コンクエスト:'Conquest', コンクエストVHP:'Conquest V.H.P.',
+  コンクエストTi:'Conquest Titanium', グランドクラシック:'Grande Classique', ドルチェビータ:'DolceVita',
+  ダイバーウォッチ:'Diver', セイコー５:'5', クロノグラフ:'Chronograph', クレドール:'Credor', ロードマチック:'Lord Matic'
+};
+const galleryJapanese=s=>/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}　-〿゠-ヿ！-～]/u.test(s);
+const GALLERY_DIALS=new Map(
+  'White Gold Black Silver Blue Ivory Gray Champagne Pink Green Brown Cream Beige Red Orange Purple Yellow Salmon'
+    .split(' ').map(s=>[s.toLowerCase(),[s,s]])
+);
+for(const [keys,title,spec] of [
+  [['navy'],'Navy','Blue'],[['burgundy','えんじ'],'Burgundy','Red'],[['赤'],'Red','Red'],
+  [['サーモン'],'Salmon','Salmon'],[['ブラウン','ブラウン（こげ茶）'],'Brown','Brown'],
+  [['水色','水色（ライトブルー）'],'Light Blue','Blue'],[['グレー系'],'Gray','Gray'],
+  [['shell'],'Shell',''],[['pink shell'],'Pink Shell','Pink'],[['blue shell','水色 shell'],'Blue Shell','Blue'],
+  [['green shell'],'Green Shell','Green']
+]) for(const key of keys) GALLERY_DIALS.set(key,[title,spec]);
+const GALLERY_CASES={
+  __proto__:null,銀:'Silver',金:'Gold',黒:'Black',コンビ:'Gold, Silver','黒×金':'Black, Gold',
+  'グレー×金':'Gray, Gold','白×金':'White, Gold','茶×金':'Brown, Gold','青×金':'Blue, Gold'
+};
+function galleryColors(color=''){
+  const i=color.indexOf('・');
+  const dial=color.slice(i+1).trim();
+  const [dialTitle,dialSpec]=GALLERY_DIALS.get(dial.toLowerCase()) || ['',/^多色|柄|絵/.test(dial)?'Multicolor':''];
+  return {dialTitle,dialSpec,caseSpec:i<0?'':GALLERY_CASES[color.slice(0,i).trim()] || ''};
+}
+function readGallery(){
+  return new Promise((resolve,reject)=>{
+    const missing=new Error('ギャラリーが読み込まれていません（ギャラリーの画面で全部の JSON を読み込んでから、もう一度開いてください）');
+    const request=indexedDB.open('watchGalleryV2');
+    request.onupgradeneeded=()=>request.transaction.abort();
+    request.onerror=()=>reject(request.error.name==='AbortError'?missing:request.error);
+    request.onsuccess=()=>{
+      const db=request.result;
+      db.onversionchange=()=>db.close();
+      try{
+        if(!db.objectStoreNames.contains('brands')) return reject(missing);
+        const rows=db.transaction('brands','readonly').objectStore('brands').getAll();
+        rows.onerror=()=>reject(rows.error);
+        rows.onsuccess=()=>rows.result.length?resolve(rows.result):reject(missing);
+      }catch(error){ reject(error); }
+      finally{ db.close(); }
+    };
+  });
+}
+function galleryLabel(k){
+  const state=['レギュラー','登録しない','買わない'].includes(k.state)?k.state:
+    ['2軍','3軍'].includes(k.grade)?k.grade:'補欠';
+  return 'No.'+k.no+' '+(k.title||k.name)+'（'+state+'）';
+}
+function GalleryPicker({pick,color,onPick,onRemove,needsBuild}){
+  const [cards,setCards]=useState([]);
+  const [status,setStatus]=useState('');
+  const [filter,setFilter]=useState({});
+  const {brand='',refNo='',number='',pending}=filter;
+  async function loadGallery(){
+    setFilter({});
+    setCards([]);
+    setStatus('読み込み中…');
+    try{
+      const rows=await readGallery();
+      setCards(rows.flatMap(d=>d.lines.flatMap(l=>l.models.flatMap(m=>m.kinds.map(k=>({
+        brand_id:d.brand.id,line_name:l.name,model:String(m.model),kind:k
+      }))))));
+      setStatus('');
+    }catch(error){ setStatus(error.message); }
+  }
+  const matches=number.trim()?cards.filter(c=>Number(c.kind.no)===Number(number)):[];
+  const branded=cards.filter(c=>c.brand_id===brand);
+  const options=branded.filter(c=>c.model===refNo);
+  function choose(card,selected=''){
+    if(card.kind.merged_colors?.length>=2 && !selected){
+      setFilter({...filter,pending:card});
+      return;
+    }
+    if(confirm('入っている値を入れ替えます。よろしいですか？')) onPick(card,selected);
+    setFilter({...filter,pending:null});
+  }
+  return <div style={{display:'grid',gap:6,gridTemplateColumns:'minmax(0,1fr)',fontSize:12}}>
+    <div className="input-label">ギャラリーの No.</div>
+    <button className="btn bblu" disabled={status==='読み込み中…'} onClick={loadGallery}>ギャラリーを読む</button>
+    {status}
+    {!!cards.length&&<>
+      <select aria-label="ブランド" value={brand} onChange={e=>setFilter({brand:e.target.value})}>
+        <option value="">ブランド</option>{[...new Set(cards.map(c=>c.brand_id))].map(b=><option key={b}>{b}</option>)}
+      </select>
+      {brand&&<select aria-label="型番" value={refNo} onChange={e=>setFilter({brand,refNo:e.target.value})}>
+        <option value="">型番</option>{[...new Set(branded.map(c=>c.model))].map(m=><option key={m}>{m}</option>)}
+      </select>}
+      {refNo&&<select aria-label="カード" value="" onChange={e=>choose(options[e.target.value])}>
+        <option disabled value="">カード</option>{options.map((c,i)=><option key={i} value={i}>{galleryLabel(c.kind)}</option>)}
+      </select>}
+      <input type="text" inputMode="numeric" placeholder="No. を打って探す" value={number} onChange={e=>setFilter({number:e.target.value})}/>
+      {number.trim()&&!matches.length&&'該当するカードがありません'}
+      {matches.map((c,i)=><button className="btn" style={{whiteSpace:'normal',height:'auto'}} key={i} onClick={()=>choose(c)}>{galleryLabel(c.kind)}</button>)}
+      {pending&&<><div>{galleryLabel(pending.kind)}</div>
+        <select aria-label="色" value="" onChange={e=>choose(pending,e.target.value)}>
+          <option disabled value="">色を選ぶ</option>{pending.kind.merged_colors.map(({color},i)=><option key={i} value={color}>{color}</option>)}
+        </select></>}
+    </>}
+    <div style={{color:'var(--mut)'}}>同じ型番に、その色のカードがなければ、カードを選ばずに手で入れてください</div>
+    {pick&&<>
+      <div>選択中 No.{pick.no} {pick.brand_id} {pick.model} {color}</div>
+      <button className="btn" onClick={()=>{setFilter({});onRemove();}}>選んだカードを外す</button>
+      {needsBuild&&<div style={{color:'var(--acc)'}}>ギャラリーの No. を選んだので、タイトルを組み立て直して確定し、Item Specifics の一覧も『アプリの入力から作る』で作り直してください</div>}
+    </>}
+  </div>;
+}
+
 function App() {
+  const [galleryPick,setGalleryPick]=useState(null);
+  const [galleryColor,setGalleryColor]=useState('');
+  const [specBuiltPickAt,setSpecBuiltPickAt]=useState(null);
+  const [titlePickAt,setTitlePickAt]=useState(null);
+  const [pickerKey,setPickerKey]=useState(0);
+  function applyGalleryCard({brand_id,line_name,model,kind},selected){
+    const [name='',brandSpec=name]=GALLERY_BRAND_NAMES[brand_id]||[];
+    const line=GALLERY_LINES[line_name]||'';
+    const unknown=galleryJapanese(line_name)&&!line;
+    const colors=galleryColors(selected||kind.color||'');
+    setGalleryPick({brand_id,kind_id:kind.id,no:kind.no,model,line_name,picked_at:new Date().toISOString(),brandSpec,...colors});
+    setGalleryColor(selected);
+    setBrand(name);
+    setModel(line);
+    setWRefNumber(line_name==='バルボア'||(unknown&&galleryJapanese(model))?'':model);
+    setWSlotDial(colors.dialTitle?colors.dialTitle+' Dial':'');
+    setFinalTitleConfirmed(false);
+    if(!name) alert('このブランドの英語の書き方がまだありません（手で入れてください）');
+    if(unknown) alert('ラインの英語の名前がまだありません（手で入れてください）');
+  }
   const [rtab,setRtab]=useState('html');
   const [category,setCategory]=useState('camera');
   const isWatch=category==='watch';
@@ -1458,6 +1596,7 @@ function App() {
   const collectDraftState=(id=currentDraftId)=>({
     id,
     revoId:normalizeRevoId(revoId),listPriceUsd,draftReady,draftCreatedAt,
+    ...(isWatch?{galleryPick,galleryColor,specBuiltPickAt,titlePickAt}:{}),
     savedAt:new Date().toISOString(),
     label:`${brand} ${model}`.trim() || '（未入力）',
     photos:photos.filter(p=>p.cloudinaryUrl).map(p=>({cloudinaryUrl:p.cloudinaryUrl})),
@@ -1492,6 +1631,11 @@ function App() {
     setPhotoFillErr(false);
     setSpecCopied('');
     setCategory(draft.category ?? 'camera');
+    setPickerKey(n=>n+1);
+    setGalleryPick(draft.galleryPick ?? null);
+    setGalleryColor(draft.galleryColor ?? '' );
+    setSpecBuiltPickAt(draft.specBuiltPickAt ?? null);
+    setTitlePickAt(draft.titlePickAt ?? null);
     setPType(draft.pType ?? 'Film Camera');
     setCond(draft.cond ?? 'Near MINT');
     setSerialBody(draft.serialBody ?? '');
@@ -1582,6 +1726,11 @@ function App() {
     setPhotoFillErr(false);
     setSpecCopied('');
     setCategory('camera');
+    setPickerKey(n=>n+1);
+    setGalleryPick(null);
+    setGalleryColor('' );
+    setSpecBuiltPickAt(null);
+    setTitlePickAt(null);
     setPType('Film Camera');
     setCond('Near MINT');
     setSerialBody('');
@@ -1663,6 +1812,7 @@ function App() {
       ? buildWatchTitleAuto({wReadOn,cond,brand,model,wModifier,wModifierYear,wRefNumber,wFeature,wSlotSize,wSlotDial,wSlotWater,wSlotMaterial,wSlotFunction,wSlotDecoration,wMovement,wGender,wAccessories})
       : buildTitleAuto({cond,specials,withItems,color,snType,snValue,brand,model});
     setTitleCandidates([title]);
+    if(isWatch) setTitlePickAt(galleryPick?.picked_at ?? null);
     setEbayTitle('');
     setFinalTitleConfirmed(false);
   };
@@ -2117,20 +2267,24 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     const isVintage=['vintage','vintageYear','rareVintage'].includes(wModifier);
 
     const maxWrist=formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt});
+    const brandSpec=galleryPick && brand.trim()===GALLERY_BRAND_NAMES[galleryPick.brand_id]?.[0]
+      ? galleryPick.brandSpec : brand.trim();
+    const useReference=galleryPick && !model.trim() && !galleryJapanese(galleryPick.line_name) && wRefNumber.trim();
+    const useDial=galleryPick && wSlotDial===(galleryPick.dialTitle?galleryPick.dialTitle+' Dial':'');
     return [
-      ['Brand',brand.trim() || look],
+      ['Brand',brandSpec || look],
       ['Department',departments.get(gender) || look],
       ['Type','Wristwatch'],
       ['Reference Number',wRefNumber.trim()],
       ['Customized','No'],
       ['Style',isDiver?'Diver':look],
-      ['Model',model.trim() || look],
+      ['Model',useReference?(brandSpec+' '+wRefNumber.trim()).trim():model.trim() || look],
       ['Features',features],
       ['Movement',movements.get(movement) || look],
-      ['Dial Color',wSlotDial.trim().replace(/\s+Dial$/i,'').trim() || look],
+      ['Dial Color',useDial?(galleryPick.dialSpec || look):wSlotDial.trim().replace(/\s+Dial$/i,'').trim() || look],
       ['Band Color',look],
       ['Bezel Color',look],
-      ['Case Color',look],
+      ['Case Color',galleryPick?.caseSpec || look],
       ['Case Size',size?`${size[1]} mm`:look],
       ['Band Material',look],
       ['Display',movement==='Digital'?'Digital':'Analog'],
@@ -2162,6 +2316,11 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     setSpecPasteText(buildWatchSpecText());
     setSpecChecked({});
     setSpecAi({});
+    if(galleryPick?.caseSpec) setSpecAi({'Case Color':{
+      value:galleryPick.caseSpec,
+      note:'ギャラリー No.'+galleryPick.no+' の色（売れた時計の写真から決めた色。出品する1本の写真で確かめてチェック）'
+    }});
+    setSpecBuiltPickAt(galleryPick?.picked_at ?? null);
   };
 
   const specPairs=parseSpecPairs(specPasteText);
@@ -2345,6 +2504,8 @@ Style: choose from the allowed values only. Never use words from the model name.
   const readyPhotos=photos.filter(p=>p.cloudinaryUrl).map(p=>p.cloudinaryUrl);
   const readyReasons=[];
   if(isWatch){
+    if(galleryPick && specBuiltPickAt!==galleryPick.picked_at) readyReasons.push('ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
+    if(galleryPick && titlePickAt!==galleryPick.picked_at) readyReasons.push('ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
     if(!confirmedEbayTitle) readyReasons.push('タイトルを確定してください');
     if((ebayTitle || finalTitleInput).trim().length>80) readyReasons.push('タイトルは80字以内にしてください');
     if(!readyPhotos.length || readyPhotos.length>24) readyReasons.push('写真は1〜24枚にしてください');
@@ -2608,7 +2769,7 @@ Style: choose from the allowed values only. Never use words from the model name.
   const filteredDrafts=draftList.filter(d=>{
     const q=draftSearch.trim().toLowerCase();
     if(!q) return true;
-    return [d.brand,d.model,d.label].some(v=>String(v || '').toLowerCase().includes(q));
+    return [d.brand,d.model,d.label,d.wRefNumber].some(v=>String(v || '').toLowerCase().includes(q));
   });
 
   return (
@@ -3010,6 +3171,9 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div className="input-label">先頭修飾語</div><div className="chklist">{WATCH_MODIFIERS.map(x=><div key={x.key} className={`chkbtn ${wModifier===x.key?'on':''}`} onClick={()=>setWModifier(x.key)}><span className="dot" />{x.label}</div>)}</div>
               {wModifier==='vintageYear'&&<input type="text" value={wModifierYear} onChange={e=>setWModifierYear(e.target.value)} placeholder="1970s" style={{marginTop:7}} />}
               <div className="input-label">Accessories（タイトル w/）</div><div className="chklist">{WATCH_ACCESSORIES.map(x=><div key={x} className={`chkbtn ${wAccessories.includes(x)?'on':''}`} onClick={()=>toggleWatchAccessory(x)}><span className="dot" />{x}</div>)}</div>
+              <GalleryPicker key={pickerKey} pick={galleryPick} color={galleryColor} onPick={applyGalleryCard}
+                needsBuild={galleryPick && (titlePickAt!==galleryPick.picked_at || specBuiltPickAt!==galleryPick.picked_at || !finalTitleConfirmed)}
+                onRemove={()=>{setGalleryPick(null);setGalleryColor('');}}/>
               <div className="input-label">Brand</div><input type="text" value={brand} onChange={e=>setBrand(e.target.value)} placeholder="RADO / SEIKO / Longines ..." />
               <div className="input-label">Line / SubModel</div><input type="text" value={model} onChange={e=>setModel(e.target.value)} placeholder="DiaStar" />
               <div className="input-label">Reference Number</div><input type="text" value={wRefNumber} onChange={e=>setWRefNumber(e.target.value)} />
