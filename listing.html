@@ -1500,7 +1500,7 @@ function OfferDetails({info,cost}){
       {list<p10&&<b style={{color:'#dc2626'}}>この値段では利益10％に届かない</b>}
       {floor>=list&&<b>オファーは受けられない（Best Offer を付けない）</b>}
       <div>想定利益</div>
-      {[['出品価格',list],['真ん中',middle],['受ける線',floor]].map(([label,usd])=>
+      {(floor>=list ? [['出品価格',list]] : [['出品価格',list],['真ん中',middle],['受ける線',floor]]).map(([label,usd])=>
         <div key={label}>{label} ${usd}　<Profit usd={usd} cost={cost}/></div>)}
       {floor<list&&<div>一括編集の最低オファー ${floor}</div>}
     </>}
@@ -2991,7 +2991,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                     <td>{s.cond} → {c.csv || '空'}<br/>{c.edit}</td>
                     <td>{s.photos.length}</td><td>{s.listPriceUsd?'$'+s.listPriceUsd:'—'}</td>
                     <td>{info?<div style={{whiteSpace:'nowrap'}}>US DDP ${info.ddp}{cost!=null&&<>
-                      <div>受ける線 ${info.floor}</div>
+                      <div>受ける線 {info.floor>=info.list?'なし':'$'+info.floor}</div>
                       <div>想定利益 <Profit usd={info.list} cost={cost}/></div>
                     </>}</div>:'—'}</td>
                     <td>{new Date(s.at).toLocaleString('ja-JP')}</td>
