@@ -436,8 +436,40 @@ async function uploadPhotos(results){
 function exportAll(){const now=new Date(),pad=n=>String(n).padStart(2,'0'),stamp=`${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;const blob=new Blob([JSON.stringify({format:'new-gallery-all-v1',exported_at:now.toISOString(),brands:data,edits,photo_aliases:aliases},null,2)],{type:'application/json'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=`new-gallery-${stamp}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 M.addEventListener('click',e=>{const go=e.target.closest('[data-go]');if(go){nav(go.dataset.go);return}const o=e.target.closest('[data-order]'),f=e.target.closest('[data-filter]');if(o||f){if(o)order=o.dataset.order;if(f)filter=f.dataset.filter;try{localStorage.setItem('wgv2_order',order);localStorage.setItem('wgv2_filter',filter)}catch{}route();return}const orphan=e.target.closest('[data-orphan-kind]');if(orphan){const d=data.find(d=>d.brand.id===decodeURIComponent(location.hash.slice(1).split('/')[0]));if(d&&!busy)askDelete(d,orphan.dataset.orphanKind,orphan.dataset.deletePhoto,true);return}const p=e.target.closest('[data-ph]');if(p){if(currentPhoto)currentPhoto.url=p.dataset.ph;document.getElementById('mp').innerHTML=img(big(p.dataset.ph));M.querySelectorAll('[data-ph]').forEach(b=>b.setAttribute('aria-pressed',String(b===p)))}});
 const L=document.getElementById('legend'),legendButton=document.getElementById('legendBtn');function closeLegend(){L.classList.remove('open');legendButton.focus()}legendButton.onclick=()=>{L.classList.add('open');document.getElementById('legendClose').focus()};document.getElementById('legendClose').onclick=closeLegend;L.onclick=e=>{if(e.target===L)closeLegend()};addEventListener('keydown',e=>{if(e.key==='Escape'&&L.classList.contains('open'))closeLegend()});
+// 2026-12-20：入札ボードの「出品を開く」→ open.html → この画面。その No. に切り替え、ヤフオクの窓（名前 yahoo_listing）を使い回す
+let wgReady=false,wgPending=null,wgWin=null,wgNote='',wgLeader=!navigator.locks;
+const WG_HOSTS=['auctions.yahoo.co.jp','page.auctions.yahoo.co.jp','paypayfleamarket.yahoo.co.jp'];
+const wgCh=new BroadcastChannel('watch-gallery-v2');
+if(navigator.locks)navigator.locks.request('watch-gallery-v2-leader',()=>{wgLeader=true;return new Promise(()=>{})});
+function wgOkUrl(u){try{const x=new URL(u);return x.protocol==='https:'&&WG_HOSTS.includes(x.hostname)}catch{return false}}
+function wgOpen(u){
+ try{if(wgWin&&!wgWin.closed){wgWin.location.href=u;try{wgWin.focus()}catch{}return true}}catch{}
+ const w=window.open(u,'yahoo_listing','popup=yes,width=1250,height=820,left='+(screen.availLeft-1300)+',top='+(screen.availTop+50));
+ if(w){wgWin=w;try{w.focus()}catch{}}
+ return !!w;
+}
+function wgSay(t){wgNote=t;S.textContent=t}
+function wgGo(m){
+ const all=data.flatMap(entries),find=n=>all.find(e=>String(e.k.no)===String(n));
+ if(pendingDelete){wgSay(`No.${m.no||m.nos[0]||''} を開く合図が来ました（写真の削除の確かめのあとで、もう一度押してください）`);return}
+ if(m.no){const e=find(m.no);if(e){nav(path(e.d,e.l,e.k));return}if(!busy)wgSay(`No.${m.no} はこのギャラリーにありません（版が古いかも）`);return}
+ for(const n of m.nos){const e=find(n);if(e){nav(path(e.d,e.l));return}}
+ if(m.nos.length&&!busy)wgSay(`No.${m.nos.join('・')} はこのギャラリーにありません（版が古いかも）`);
+}
+function wgRunPending(){if(wgPending){const m=wgPending;wgPending=null;wgGo(m)}}
+wgCh.onmessage=({data:m})=>{
+ if(!wgLeader||!m||m.type!=='show'||typeof m.id!=='string'||!/^[a-z0-9]{1,40}$/i.test(m.id))return;
+ const no=typeof m.no==='string'&&/^\d+$/.test(m.no)?m.no:'';
+ const nos=Array.isArray(m.nos)?m.nos.filter(n=>typeof n==='string'&&/^\d+$/.test(n)).slice(0,20):[];
+ wgCh.postMessage({type:'ok',id:m.id});
+ let opened=false;
+ if(typeof m.u==='string'&&wgOkUrl(m.u)){opened=wgOpen(m.u);if(!opened)wgSay('ヤフオクの窓が止められました（Chrome でこのサイトのポップアップを許可してください）')}
+ wgCh.postMessage({type:'opened',id:m.id,ok:opened});
+ if(wgReady)wgGo({no,nos});else wgPending={no,nos};
+};
+addEventListener('hashchange',()=>{if(wgNote&&S.textContent===wgNote){S.textContent='';wgNote=''}});
 addEventListener('hashchange',route);
-(async()=>{try{db=await openDB();[data,edits,aliases]=await Promise.all([readDB(),readDB('edits'),readDB('photoAliases')]);route()}catch(e){S.textContent='ブラウザの保存領域を開けませんでした。ブラウザの設定を確認して、再読み込みしてください。';M.textContent='データの読み込みを開始できません。';console.error(e)}})();
+(async()=>{try{db=await openDB();[data,edits,aliases]=await Promise.all([readDB(),readDB('edits'),readDB('photoAliases')]);route();wgReady=true;wgRunPending()}catch(e){S.textContent='ブラウザの保存領域を開けませんでした。ブラウザの設定を確認して、再読み込みしてください。';M.textContent='データの読み込みを開始できません。';console.error(e)}})();
 </script>
 </body>
 </html>

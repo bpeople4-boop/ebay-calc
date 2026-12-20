@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ギャラリーに送っています</title>
+<body style="font:16px system-ui,sans-serif;margin:16px">
+<p id="m">ギャラリーに送っています…</p>
+<script>
+(()=>{
+ const m=document.getElementById('m');
+ const p=new URLSearchParams(location.hash.slice(1));
+ const u=p.get('u')||'';
+ const H=['auctions.yahoo.co.jp','page.auctions.yahoo.co.jp','paypayfleamarket.yahoo.co.jp'];
+ let ok=false;try{const x=new URL(u);ok=x.protocol==='https:'&&H.includes(x.hostname)}catch{}
+ if(!ok){m.textContent='受けないリンクです';return}
+ const no=/^\d+$/.test(p.get('no')||'')?p.get('no'):'';
+ const nos=(p.get('nos')||'').split(',').filter(n=>/^\d+$/.test(n)).slice(0,20);
+ const id=Math.random().toString(36).slice(2);
+ const ch=new BroadcastChannel('watch-gallery-v2');
+ let done=false,t2=null;
+ const fallback=()=>{if(done)return;done=true;clearTimeout(t1);clearTimeout(t2);ch.close();try{resizeTo(1250,820)}catch{}location.replace(u)};
+ ch.onmessage=({data:d})=>{
+  if(!d||d.id!==id||done)return;
+  if(d.type==='ok'){clearTimeout(t1);t2=setTimeout(fallback,1500)}
+  if(d.type==='opened'){clearTimeout(t1);clearTimeout(t2);if(d.ok){done=true;ch.close();window.close()}else fallback()}
+ };
+ const t1=setTimeout(fallback,3000);
+ ch.postMessage({type:'show',id,u,no,nos});
+})();
+</script>
+</body>
+</html>
