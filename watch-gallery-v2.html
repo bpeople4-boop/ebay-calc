@@ -385,7 +385,7 @@ function detailBid(k){
 }
 
 function detail(d,l,m,k){
- heading(l.name,d.brand.name,path(d,l),'detail');
+ heading(l.name,`${d.brand.name} › ${m.model}${present(k.no)?'　No.'+k.no:''}`,path(d,l),'detail');
  const terms=[['search_ja','https://auctions.yahoo.co.jp/search/search?p=','ヤフオクで探す',''],['search_en','https://www.ebay.com/sch/i.html?_nkw=','eBay 売れた（All）','&LH_Sold=1&_ipg=60'],['search_en','https://www.ebay.com/sch/i.html?_nkw=','eBay 売れた（BIN）','&LH_Sold=1&LH_BIN=1&_ipg=60']];
 
  M.innerHTML=`<div class="detail"><div>${photoTools(d,k)}${colors(k,true,d)}</div><div>

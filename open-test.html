@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>出品の窓を開く試し</title>
+<style>
+ body { background: white; color: black; overflow-wrap: anywhere; }
+</style>
+<body>
+<script>
+const ch=new BroadcastChannel('wg-open-test');
+
+function line(value, large=false) {
+  const row=document.createElement(large ? 'h2' : 'div');
+  row.textContent=value;
+  document.body.append(row);
+}
+
+function accepted(u) {
+  try {
+    const url=new URL(u);
+    if (url.protocol==='https:' && [
+      'auctions.yahoo.co.jp',
+      'page.auctions.yahoo.co.jp',
+      'paypayfleamarket.yahoo.co.jp'
+    ].includes(url.hostname)) return true;
+  } catch {
+    // 読み取れないリンクも拒否する。
+  }
+  line('受けないリンク');
+  return false;
+}
+
+line('self.origin：'+self.origin);
+line('window.opener：'+(window.opener ? 'ある' : 'ない'));
+line('location.hash：'+location.hash);
+line('今の時刻：'+new Date().toLocaleTimeString('ja-JP'));
+
+function listen() {
+  line('聞いています（試しのギャラリー役）。このタブは開いたままにしてください',true);
+  let prevW=null, openCount=0;
+  ch.onmessage=({data})=>{
+    if (data?.type!=='show') return;
+    const {id,u,no}=data;
+    ch.postMessage({type:'ok', id});
+    line(`受けた：No.${no}・${u}`);
+    if (!accepted(u)) return;
+    const wasClosed = prevW ? prevW.closed : '前の窓なし';
+    const w=window.open(u,'yahoo_listing','popup=yes,width=1250,height=820,left='+(screen.availLeft-1300)+',top='+(screen.availTop+50));
+    openCount++;
+    line(`window.open ${openCount}回目・返り値：${w ? 'あり' : 'なし（ポップアップが止められたかも）'}・前の窓は閉じていたか：${wasClosed}・前と同じ窓か：${prevW ? (w===prevW) : '初回'}`);
+    prevW = w || prevW;
+    ch.postMessage({type:'opened', id, ok: !!w});
+  };
+}
+
+function relay() {
+  const params=new URLSearchParams(location.hash.slice(1));
+  const u=params.get('u'), no=params.get('no');
+  if (!accepted(u)) return;
+  const id=Math.random().toString(36).slice(2);
+  let received=false, timedOut=false;
+  function timeout() {
+    if (received || timedOut) return;
+    timedOut=true;
+    line('届きませんでした　'+self.origin,true);
+  }
+
+  ch.onmessage=({data})=>{
+    if (!data || data.id!==id) return;
+    if (data.type==='opened') {
+      line('出品の窓：'+(data.ok ? '開けた' : '止められた'));
+    }
+    if (data.type!=='ok' || received) return;
+    const elapsed=performance.now()-start;
+    clearTimeout(timer);
+    if (elapsed>=1500) timeout();
+    received=true;
+    line((timedOut ? '遅れて届いた' : '届きました')+'（'+Math.round(elapsed)+'ms）');
+    if (params.get('close')==='1') {
+      setTimeout(()=>{
+        window.close();
+        setTimeout(()=>{
+          if (!window.closed) line('閉じられませんでした');
+        },250);
+      },1000);
+    }
+  };
+  const start=performance.now();
+  ch.postMessage({type:'show', id, u, no});
+  const timer=setTimeout(timeout,1500);
+}
+
+if (location.hash==='#listen') listen();
+else if (location.hash.startsWith('#u=')) relay();
+else line('#listen で開くと聞く役、#u=…&no=… で開くと中継ぎ役');
+</script>
+</body>
+</html>
