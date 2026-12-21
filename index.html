@@ -783,10 +783,9 @@ function CardSection({ title, children, disabled }) {
 // ═══════════════════════════════════════════════════════════════
 // ItemForm（商品登録・編集）
 // ═══════════════════════════════════════════════════════════════
-function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListingRefresh }) {
-  const isBundleMember = !!(initial.bundleGroupId && !initial.isBundleLeader);
-  const catS = getCatSettings(initial.category || "", settings);
-  const [form, setForm] = useState({
+function newItemDefaults(settings,category) {
+  const catS = getCatSettings(category, settings);
+  return {
     purchaseDate:today(), productName:"", category:"", source:"", purchaseUrl:"",
     cost:"", storageShipping:0, isJunk:false, junkDate:today(),
     serialNumber:"", auctRevoId:"",
@@ -805,6 +804,13 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListi
     returnShippingJPY:"",
     status:"stored", returnDate:"", returnNotes:"",
     notes:"", photos:[],
+  };
+}
+
+function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListingRefresh }) {
+  const isBundleMember = !!(initial.bundleGroupId && !initial.isBundleLeader);
+  const [form, setForm] = useState({
+    ...newItemDefaults(settings,initial.category || ""),
     ...initial,
     // 出品中・未出品・保管中は実費フィールドをクリア（残留値がプロモ率を無効化するのを防ぐ）
     // ただしeBay同期済みの場合はクリアしない
@@ -3581,6 +3587,145 @@ function CostReport({items}) {
   </>;
 }
 
+const auctionHosts = new Set(["auctions.yahoo.co.jp","page.auctions.yahoo.co.jp","paypayfleamarket.yahoo.co.jp"]);
+function auctionNumber(value, requireHttps=false) {
+  try {
+    const url = new URL(value);
+    if (!auctionHosts.has(url.hostname) || (requireHttps && url.protocol !== "https:")) return "";
+    return url.pathname.replace(/\/+$/, "").split("/").pop().toLowerCase();
+  } catch { return ""; }
+}
+
+function auctionDateValid(value) {
+  return isValidDateString(value) && !value.startsWith("0000") &&
+    new Date(value+"T00:00:00Z").toISOString().slice(0,10) === value;
+}
+
+function auctionCost(value) {
+  const digits = value.trim().replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248)).replace(/[,，]/g,"");
+  return /^\d+$/.test(digits) && Number.isSafeInteger(+digits) && +digits>0 ? String(+digits) : "";
+}
+
+function readAuctions(text, items) {
+  let data;
+  try { data = JSON.parse(text.trim()); } catch { return null; }
+  if (data?.type!=="rakusatsu" || data.v!==1 || !Array.isArray(data.items)) return null;
+  const known = new Set(), candidates = [], seen = new Set(), rows = [];
+  for (const item of items) {
+    const number = auctionNumber(item.purchaseUrl);
+    if (number) known.add(number);
+    else if (!item.relistFromId && auctionDateValid(item.purchaseDate) && String(item.cost ?? "").trim()) candidates.push(item);
+  }
+  let invalid=0, existing=0, waiting=0;
+  const nonempty = v=>typeof v==="string" && v.trim();
+  for (const entry of data.items) {
+    const {id,title,url,source,date,price,dateNote,notes} = entry || {};
+    const number = nonempty(url) && auctionNumber(url,true);
+    if (!number || !nonempty(id) || !nonempty(title) || typeof source!=="string" ||
+        typeof date!=="string" || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) ||
+        !(price===null || (Number.isSafeInteger(price) && price>0))) {
+      invalid++;
+      continue;
+    }
+    if (seen.has(number)) continue;
+    seen.add(number);
+    if (known.has(number)) { existing++; continue; }
+    let match=null, nearest=Infinity;
+    if (price===null) waiting++;
+    else if (auctionDateValid(date)) {
+      for (const item of candidates) {
+        const days = Math.abs(Date.parse(item.purchaseDate)-Date.parse(date))/86400000;
+        if (days<=7 && days<nearest && Math.abs(+item.cost-price)<=1600) {
+          match=item;
+          nearest=days;
+        }
+      }
+    }
+    rows.push({number,title:title.trim(),url:url.trim(),source,date,cost:String(price??""),
+      dateNote:typeof dateNote==="string"?dateNote:"", notes:Array.isArray(notes)?notes.filter(n=>typeof n==="string"):[],
+      match,waiting:price===null,checked:!match && price!==null});
+  }
+  rows.sort((a,b)=>a.date.localeCompare(b.date));
+  return {rows,invalid,existing,waiting};
+}
+
+function AuctionImport({items,onRegister,showToast}) {
+  const [plan,setPlan] = useState(null);
+  const [paste,setPaste] = useState(null);
+  const [error,setError] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const submitting = useRef(false);
+  const open = async()=>{
+    if (!items.length) return showToast("商品が0件です。いつものアプリ（ブラウザ）か確かめてください");
+    let result;
+    try { result=readAuctions(await navigator.clipboard.readText(),items); } catch {}
+    if (result) setPlan(result);
+    else { setError(false); setPaste(""); }
+  };
+  const close = ()=>{ if (!submitting.current) setPlan(null); };
+  const change = (row,key,value)=>{
+    const next = {...row,[key]:value};
+    if (row.waiting && !auctionCost(next.cost)) next.checked=false;
+    setPlan({...plan,rows:plan.rows.map(r=>r===row?next:r)});
+  };
+  const selected = plan?.rows.filter(r=>r.checked) || [];
+  const valid = selected.length>0 && selected.every(r=>r.title.trim() && auctionDateValid(r.date) && auctionCost(r.cost));
+  const submit = ()=>{
+    if (submitting.current || !valid) return;
+    submitting.current=true;
+    setBusy(true);
+    onRegister(selected, skipped=>{
+      submitting.current=false;
+      setBusy(false);
+      setPlan(null);
+      if (skipped===null) return;
+      const count=plan.existing+skipped;
+      showToast("落札取込："+(selected.length-skipped)+"件を登録しました"+(count?"　"+count+"件はもう入っていました":""));
+    });
+  };
+  return <>
+    <button onClick={open} style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}>🔨 落札取込</button>
+    {paste!==null && <Modal title="🔨 落札取込" closeOutside={false} onClose={()=>setPaste(null)}>
+      <textarea style={inpS({height:120})} placeholder="落札の一覧を貼り付け" value={paste} onChange={e=>setPaste(e.target.value)}/>
+      {error && <p style={{color:C.red}}>落札の一覧ではありません。入札ボードの『落札をコピー』を押してからもう一度</p>}
+      <button style={btnS("primary")} onClick={()=>{
+        const result=readAuctions(paste,items);
+        if (!result) return setError(true);
+        setPaste(null);
+        setPlan(result);
+      }}>読む</button>
+    </Modal>}
+    {plan && <Modal title="🔨 落札取込の確認" width={920} closeOutside={false} onClose={close}>
+      <div style={{fontSize:14,color:C.text,marginBottom:16}}>いまの商品数 {items.length}件／新しい {plan.rows.length-plan.waiting}件／もう入っている {plan.existing}件／金額待ち {plan.waiting}件／読めない {plan.invalid}件</div>
+      <table style={{width:"100%",minWidth:820,tableLayout:"fixed",fontSize:12,color:C.text,textAlign:"left",borderSpacing:"5px 8px"}}>
+        <thead><tr><th width="32">選択</th><th width="115">仕入れ日</th><th>商品名</th><th width="90">原価</th><th width="90">仕入れ先</th><th width="178">印</th></tr></thead>
+        <tbody>{plan.rows.map(row=>{
+          const field = (key,invalid=false)=>{
+            const red=row.checked && invalid;
+            return <input value={row[key]} disabled={busy} aria-invalid={red} onChange={e=>change(row,key,e.target.value)}
+              style={inpS({fontSize:13,padding:"7px 5px",...(red?{background:C.redLo,borderColor:C.red}:{})})}/>;
+          };
+          return <tr key={row.number} style={{verticalAlign:"top"}}>
+            <td><input type="checkbox" checked={row.checked} disabled={busy || (row.waiting && !auctionCost(row.cost))} onChange={e=>change(row,"checked",e.target.checked)}/></td>
+            <td>{field("date",!auctionDateValid(row.date))}</td>
+            <td>{field("title",!row.title.trim())}<a href={row.url} target="_blank" rel="noopener" style={{color:C.accent}}>出品 ↗</a></td>
+            <td>{field("cost",!auctionCost(row.cost))}</td><td>{field("source")}</td>
+            <td style={{overflowWrap:"anywhere",fontSize:11,whiteSpace:"normal"}}>
+              {row.waiting && !auctionCost(row.cost) && <div>金額待ち</div>}
+              <strong style={{color:C.amber}}>{row.dateNote}</strong>
+              {row.notes.map((note,i)=><div key={i}>{note}</div>)}
+              {row.match && <div style={{color:C.red}}>もう入っているかも：{row.match.productName}（{row.match.purchaseDate}・{yen(row.match.cost)}）</div>}
+            </td>
+          </tr>;
+        })}</tbody>
+      </table>
+      <p style={{fontSize:13,color:C.amber,margin:"16px 0 10px"}}>ほかのタブでこのアプリを開いていたら、先に閉じてください</p>
+      <button disabled={busy || !valid} onClick={submit} style={btnS("primary",{opacity:busy || !valid ? 0.5 : 1})}>登録（{selected.length}件）</button>
+      <button disabled={busy} onClick={close} style={btnS("ghost")}>やめる</button>
+    </Modal>}
+  </>;
+}
+
 function CostImportModal({plans,onApply,onClose}) {
   const kinds = ["入れる","確定の印だけ","変わらない","入れない","明細がまだの行"];
   const groups = kinds.map(kind=>plans.filter(p=>p.kind===kind));
@@ -4240,7 +4385,7 @@ function DesktopTable({ items, selectedId, selectedBundleId, onRowClick, onBundl
 // ═══════════════════════════════════════════════════════════════
 // Desktop App Layout
 // ═══════════════════════════════════════════════════════════════
-function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
+function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, onAuctionImport, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
   const [selectedId, setSelectedId] = useState(null);
   const [selectedBundleGroupId, setSelectedBundleGroupId] = useState(null);
   const [formKey, setFormKey]       = useState(0);
@@ -4398,6 +4543,7 @@ function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onReli
           {ebayAuth?.accessToken && ebayAuth?.tokenExpiry > Date.now() && (
             <button onClick={()=>setShowSync(true)} style={btnS("secondary",{fontSize:12,padding:"5px 14px",color:C.green,borderColor:`${C.green}40`})}>🔄 同期</button>
           )}
+          <AuctionImport items={items} onRegister={onAuctionImport} showToast={showToast}/>
           <label style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}
             onClick={e=>{
               if (selectedId || selectedBundleGroupId) {
@@ -4549,12 +4695,51 @@ function App() {
   const [ebayAuth,    setEbayAuth]    = useState(DEFAULT_EBAY_AUTH);
   const [oauthMsg,    setOauthMsg]    = useState("");
 
+  const itemKey = "ebay_v2_items";
+  const lastStored = useRef(null);
+  const stopped = useRef(false);
+  const latestItems = useRef(items);
+  const [blocked,setBlocked] = useState(false);
+  const [saveFailed,setSaveFailed] = useState(false);
+  const [pendingIds,setPendingIds] = useState(null);
+  const finishImport = useRef(null);
+  React.useLayoutEffect(()=>{ latestItems.current=items; },[items]);
+
+  const stopSaving = ()=>{
+    stopped.current=true;
+    setBlocked(true);
+  };
+  const canSave = ()=>{
+    if (stopped.current) return false;
+    try {
+      if (localStorage.getItem(itemKey)===lastStored.current) return true;
+    } catch {}
+    stopSaving();
+    return false;
+  };
+  const saveItems = async list=>{
+    const value=JSON.stringify(list);
+    if (!canSave()) return;
+    const saved=await window.storage.set(itemKey,value);
+    if (!saved) return;
+    lastStored.current=value;
+    if (saveFailed && canSave()) setSaveFailed(false);
+  };
+  useEffect(()=>{
+    const changed=e=>{
+      if (e.storageArea===localStorage && (e.key===itemKey || e.key===null)) stopSaving();
+    };
+    window.addEventListener("storage",changed);
+    return ()=>window.removeEventListener("storage",changed);
+  },[]);
+
   useEffect(() => {
     (async()=>{
       try { const r=await window.storage.get("ebay_v3_settings"); if(r?.value) setSettings(prev=>({...DEFAULT_SETTINGS,...JSON.parse(r.value)})); } catch(_){}
       try { const r=await window.storage.get("ebay_oauth_config"); if(r?.value) setEbayAuth({...DEFAULT_EBAY_AUTH,...JSON.parse(r.value)}); } catch(_){}
       try {
         const r=await window.storage.get("ebay_v2_items");
+        lastStored.current=r?.value ?? null;
         if(r?.value) {
           const loaded = JSON.parse(r.value);
           const normalized = loaded.map(i => {
@@ -4584,7 +4769,7 @@ function App() {
           });
           setItems(corrected);
           if (corrected.length > 0) setHadItemsBefore(true);
-          await window.storage.set("ebay_v2_items", JSON.stringify(corrected));
+          await saveItems(corrected);
         }
       } catch(_){}
 
@@ -4622,9 +4807,23 @@ function App() {
   useEffect(() => {
     if(!loaded) return;
     if(items.length === 0 && hadItemsBefore) return; // 既存データがあった状態から空配列への変化は保存しない（誤上書き防止）
-    window.storage.set("ebay_v2_items", JSON.stringify(items)).catch(()=>{});
+    saveItems(items);
     if(items.length > 0) setHadItemsBefore(true);
   },[items,loaded,hadItemsBefore]);
+  useEffect(()=>{
+    if (!pendingIds) return;
+    const current=new Set(items.map(i=>i.id));
+    let stored=new Set();
+    try {
+      stored=new Set(JSON.parse(localStorage.getItem(itemKey)).map(i=>i.id));
+    } catch {}
+    const added=pendingIds.filter(id=>current.has(id));
+    const failed=added.some(id=>!stored.has(id));
+    if (failed) setSaveFailed(true);
+    setPendingIds(null);
+    finishImport.current(failed ? null : pendingIds.length-added.length);
+    finishImport.current=null;
+  },[items,pendingIds]);
   useEffect(() => { if(!loaded) return; window.storage.set("ebay_v3_settings", JSON.stringify(settings)).catch(()=>{}); },[settings,loaded]);
   useEffect(() => { if(!loaded) return; window.storage.set("ebay_oauth_config", JSON.stringify(ebayAuth)).catch(()=>{}); },[ebayAuth,loaded]);
 
@@ -4802,15 +5001,44 @@ function App() {
     };
     r.readAsText(file); e.target.value="";
   };
-  const handleCostImport = updates => {
+  const downloadBeforeImport = (items,kind) => {
     const now = new Date();
     const pad = n=>String(n).padStart(2,"0");
     const date = [now.getFullYear(),pad(now.getMonth()+1),pad(now.getDate())].join("-");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(items,null,2)],{type:"application/json"}));
-    a.download = "ebay_data_実費取込前_"+date+"_"+pad(now.getHours())+pad(now.getMinutes())+".json";
+    a.download = "ebay_data_"+kind+"取込前_"+date+"_"+pad(now.getHours())+pad(now.getMinutes())+".json";
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  };
+  const handleAuctionImport = async (rows,finish)=>{
+    if (!canSave()) return;
+    const rate=await Promise.race([
+      fetchHistoricalRateValue(today()),
+      new Promise(resolve=>setTimeout(()=>resolve(null),5000))
+    ]);
+    if (!canSave()) return;
+    downloadBeforeImport(latestItems.current,"落札");
+    const fallback=+settings.exchangeRate;
+    const exchangeRate=rate || (Number.isFinite(fallback) && fallback>0 ? fallback : 158);
+    const additions=rows.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(row=>({
+      ...newItemDefaults(settings,"watch"),
+      category:"watch", purchaseDate:row.date, productName:row.title.trim(), source:row.source,
+      purchaseUrl:row.url, cost:auctionCost(row.cost), exchangeRate,
+      ddpSurcharge:ddpCalc("", "watch").toFixed(2), id:genId()
+    }));
+    finishImport.current=finish;
+    setItems(prev=>{
+      const known=new Set(prev.map(i=>auctionNumber(i.purchaseUrl)));
+      const start=+nextNo(prev);
+      const fresh=additions.filter(i=>!known.has(auctionNumber(i.purchaseUrl)))
+        .map((item,index)=>({...item,managementNumber:String(start+index).padStart(4,"0")}));
+      return fresh.length ? [...fresh.reverse(),...prev] : prev;
+    });
+    setPendingIds(additions.map(i=>i.id));
+  };
+  const handleCostImport = updates => {
+    downloadBeforeImport(items,"実費");
     setItems(prev=>prev.map(i=>updates.has(i.id) ? {...i,...updates.get(i.id)} : i));
   };
   const handleExport = () => {
@@ -4835,6 +5063,7 @@ function App() {
   return (
     <div style={{ fontFamily:C.jp, background:C.bg }}>
       <style>{globalStyle}</style>
+      <div inert={blocked ? "" : undefined} style={{display:"contents"}}>
       {oauthMsg && (
         <div style={{ position:"fixed", top:16, left:"50%", transform:"translateX(-50%)", zIndex:999,
           background: oauthMsg.startsWith("✅") ? C.greenLo : oauthMsg.startsWith("❌") ? C.redLo : C.accentLo,
@@ -4852,6 +5081,7 @@ function App() {
         onCreateBundle={handleCreateBundle} onBundleSaveEdit={handleBundleSaveEdit}
         onBundleDissolve={handleBundleDissolve} onBundleAddMember={handleBundleAddMember}
         onSplit={setSplitItem} onSplitConfirm={handleSplitConfirm}
+        onAuctionImport={handleAuctionImport}
         onCostImport={handleCostImport} onImport={handleImport} onExport={handleExport}
         returnItem={returnItem}   setReturnItem={setReturnItem}
         splitItem={splitItem}     setSplitItem={setSplitItem}
@@ -4859,6 +5089,18 @@ function App() {
         ebayAuth={ebayAuth}       onEbayAuthChange={setEbayAuth}
         onClearSoldListingLinks={handleClearSoldListingLinks}
       />
+      </div>
+      {saveFailed && <div role="alert" style={{position:"fixed",bottom:16,left:"50%",transform:"translateX(-50%)",background:C.redLo,color:C.red,padding:16,zIndex:550,boxShadow:C.shadowMd}}>
+        保存できませんでした。この画面を閉じずに控えを取ってください
+        <button style={btnS("secondary")} onClick={handleExport}>📤 出力</button>
+      </div>}
+      {blocked && <div role="alertdialog" aria-modal="true" style={{position:"fixed",inset:0,zIndex:600,background:"rgba(20,22,60,.65)",display:"grid",placeItems:"center"}}>
+        <div style={{background:C.card,padding:28,borderRadius:16,textAlign:"center"}}>
+          <p style={{marginBottom:16,color:C.red}}>ほかの画面でデータが変わりました。この画面は保存を止めています</p>
+          <button style={btnS("primary")} onClick={()=>window.location.reload()}>読み直す</button>
+          <button style={btnS("secondary")} onClick={handleExport}>📤 出力</button>
+        </div>
+      </div>}
     </div>
   );
 }
