@@ -4,6 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eBay 利益計算</title>
+  <script>
+    let startupAuction=null;
+    if(location.hash.startsWith("#rakusatsu=")){
+      startupAuction=new URLSearchParams(location.hash.slice(1)).get("rakusatsu");
+      history.replaceState(history.state,"",location.pathname+location.search);
+    }
+  </script>
   <script crossorigin="anonymous" src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin="anonymous" src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script crossorigin="anonymous" src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
@@ -3610,13 +3617,13 @@ function readAuctions(text, items) {
   let data;
   try { data = JSON.parse(text.trim()); } catch { return null; }
   if (data?.type!=="rakusatsu" || data.v!==1 || !Array.isArray(data.items)) return null;
-  const known = new Set(), candidates = [], seen = new Set(), rows = [];
+  const known = new Map(), candidates = [], seen = new Set(), rows = [];
   for (const item of items) {
     const number = auctionNumber(item.purchaseUrl);
-    if (number) known.add(number);
+    if (number) { if(!known.has(number)) known.set(number,[]); known.get(number).push(item); }
     else if (!item.relistFromId && auctionDateValid(item.purchaseDate) && String(item.cost ?? "").trim()) candidates.push(item);
   }
-  let invalid=0, existing=0, waiting=0;
+  let invalid=0;
   const nonempty = v=>typeof v==="string" && v.trim();
   for (const entry of data.items) {
     const {id,title,url,source,date,price,dateNote,notes} = entry || {};
@@ -3629,13 +3636,12 @@ function readAuctions(text, items) {
     }
     if (seen.has(number)) continue;
     seen.add(number);
-    if (known.has(number)) { existing++; continue; }
+    const existing=known.get(number) || [];
     let match=null, nearest=Infinity;
-    if (price===null) waiting++;
-    else if (auctionDateValid(date)) {
+    if (!existing.length && price!==null && auctionDateValid(date)) {
       for (const item of candidates) {
         const days = Math.abs(Date.parse(item.purchaseDate)-Date.parse(date))/86400000;
-        if (days<=7 && days<nearest && Math.abs(+item.cost-price)<=1600) {
+        if (days<=14 && days<nearest && Math.abs(+item.cost-price)<=3000) {
           match=item;
           nearest=days;
         }
@@ -3643,88 +3649,90 @@ function readAuctions(text, items) {
     }
     rows.push({number,title:title.trim(),url:url.trim(),source,date,cost:String(price??""),
       dateNote:typeof dateNote==="string"?dateNote:"", notes:Array.isArray(notes)?notes.filter(n=>typeof n==="string"):[],
-      match,waiting:price===null,checked:!match && price!==null});
+      match,waiting:price===null,existing,entry,confirmed:entry.confirmed===true});
   }
   rows.sort((a,b)=>a.date.localeCompare(b.date));
-  return {rows,invalid,existing,waiting};
+  return {rows,invalid};
 }
 
-function AuctionImport({items,onRegister,showToast}) {
-  const [plan,setPlan] = useState(null);
-  const [paste,setPaste] = useState(null);
-  const [error,setError] = useState(false);
-  const [busy,setBusy] = useState(false);
-  const submitting = useRef(false);
-  const open = async()=>{
-    if (!items.length) return showToast("商品が0件です。いつものアプリ（ブラウザ）か確かめてください");
-    let result;
-    try { result=readAuctions(await navigator.clipboard.readText(),items); } catch {}
-    if (result) setPlan(result);
-    else { setError(false); setPaste(""); }
-  };
-  const close = ()=>{ if (!submitting.current) setPlan(null); };
-  const change = (row,key,value)=>{
-    const next = {...row,[key]:value};
-    if (row.waiting && !auctionCost(next.cost)) next.checked=false;
-    setPlan({...plan,rows:plan.rows.map(r=>r===row?next:r)});
-  };
-  const selected = plan?.rows.filter(r=>r.checked) || [];
-  const valid = selected.length>0 && selected.every(r=>r.title.trim() && auctionDateValid(r.date) && auctionCost(r.cost));
-  const submit = ()=>{
-    if (submitting.current || !valid) return;
-    submitting.current=true;
-    setBusy(true);
-    onRegister(selected, skipped=>{
-      submitting.current=false;
-      setBusy(false);
-      setPlan(null);
-      if (skipped===null) return;
-      const count=plan.existing+skipped;
-      showToast("落札取込："+(selected.length-skipped)+"件を登録しました"+(count?"　"+count+"件はもう入っていました":""));
-    });
-  };
-  return <>
-    <button onClick={open} style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}>🔨 落札取込</button>
-    {paste!==null && <Modal title="🔨 落札取込" closeOutside={false} onClose={()=>setPaste(null)}>
-      <textarea style={inpS({height:120})} placeholder="落札の一覧を貼り付け" value={paste} onChange={e=>setPaste(e.target.value)}/>
-      {error && <p style={{color:C.red}}>落札の一覧ではありません。入札ボードの『落札をコピー』を押してからもう一度</p>}
-      <button style={btnS("primary")} onClick={()=>{
-        const result=readAuctions(paste,items);
-        if (!result) return setError(true);
-        setPaste(null);
-        setPlan(result);
-      }}>読む</button>
-    </Modal>}
-    {plan && <Modal title="🔨 落札取込の確認" width={920} closeOutside={false} onClose={close}>
-      <div style={{fontSize:14,color:C.text,marginBottom:16}}>いまの商品数 {items.length}件／新しい {plan.rows.length-plan.waiting}件／もう入っている {plan.existing}件／金額待ち {plan.waiting}件／読めない {plan.invalid}件</div>
-      <table style={{width:"100%",minWidth:820,tableLayout:"fixed",fontSize:12,color:C.text,textAlign:"left",borderSpacing:"5px 8px"}}>
-        <thead><tr><th width="32">選択</th><th width="115">仕入れ日</th><th>商品名</th><th width="90">原価</th><th width="90">仕入れ先</th><th width="178">印</th></tr></thead>
-        <tbody>{plan.rows.map(row=>{
-          const field = (key,invalid=false)=>{
-            const red=row.checked && invalid;
-            return <input value={row[key]} disabled={busy} aria-invalid={red} onChange={e=>change(row,key,e.target.value)}
-              style={inpS({fontSize:13,padding:"7px 5px",...(red?{background:C.redLo,borderColor:C.red}:{})})}/>;
-          };
-          return <tr key={row.number} style={{verticalAlign:"top"}}>
-            <td><input type="checkbox" checked={row.checked} disabled={busy || (row.waiting && !auctionCost(row.cost))} onChange={e=>change(row,"checked",e.target.checked)}/></td>
-            <td>{field("date",!auctionDateValid(row.date))}</td>
-            <td>{field("title",!row.title.trim())}<a href={row.url} target="_blank" rel="noopener" style={{color:C.accent}}>出品 ↗</a></td>
-            <td>{field("cost",!auctionCost(row.cost))}</td><td>{field("source")}</td>
-            <td style={{overflowWrap:"anywhere",fontSize:11,whiteSpace:"normal"}}>
-              {row.waiting && !auctionCost(row.cost) && <div>金額待ち</div>}
-              <strong style={{color:C.amber}}>{row.dateNote}</strong>
-              {row.notes.map((note,i)=><div key={i}>{note}</div>)}
-              {row.match && <div style={{color:C.red}}>もう入っているかも：{row.match.productName}（{row.match.purchaseDate}・{yen(row.match.cost)}）</div>}
-            </td>
-          </tr>;
-        })}</tbody>
-      </table>
-      <p style={{fontSize:13,color:C.amber,margin:"16px 0 10px"}}>ほかのタブでこのアプリを開いていたら、先に閉じてください</p>
-      <button disabled={busy || !valid} onClick={submit} style={btnS("primary",{opacity:busy || !valid ? 0.5 : 1})}>登録（{selected.length}件）</button>
-      <button disabled={busy} onClick={close} style={btnS("ghost")}>やめる</button>
-    </Modal>}
-  </>;
+const deletedKey="ebay_rakusatsu_deleted";
+function deletedAuctions(){
+  return new Set(JSON.parse(localStorage.getItem(deletedKey) || "[]"));
 }
+const auctionStopped={message:"登録できませんでした。利益計算アプリを読み直して、もう一度押してください",keep:true};
+const auctionYen=n=>"¥"+Number(n).toLocaleString("ja-JP");
+const auctionName=row=>Array.from(row.title).slice(0,30).join("");
+const auctionNotes=row=>[row.dateNote,...row.notes].filter(Boolean);
+
+function planAuctions(data,items,editing,deleted,choice,targetId){
+  const fresh=[], questions=[], changes=new Map(), differences=[], corrections=[];
+  let removed=0, badDate=0, waiting=0, busy=0, linked=0;
+  for(const row of data.rows){
+    const {number,existing,match,cost}=row;
+    if(deleted.has(number)){ removed++; continue; }
+    if(choice==="same"){
+      const target=items.find(i=>i.id===targetId);
+      if(!existing.length && target && !auctionNumber(target.purchaseUrl)){
+        if(editing.has(target.id)) busy++;
+        else { changes.set(target.id,{purchaseUrl:row.url}); linked++; }
+      }
+      continue;
+    }
+    if(row.waiting){ waiting++; continue; }
+    if(!auctionDateValid(row.date)){ badDate++; continue; }
+    if(existing.length){
+      if(choice || !row.confirmed) continue;
+      const item=existing.find(i=>+i.cost!==+cost);
+      if(!item) continue;
+      if(existing.length!==1 || item.relistFromId || item.splitFromId ||
+          !item.importedCost || +item.importedCost!==+item.cost){
+        differences.push(auctionName(row)+"：今 "+auctionYen(item.cost)+"／正しい額 "+auctionYen(cost));
+      } else if(editing.has(item.id)) busy++;
+      else {
+        changes.set(item.id,{cost,importedCost:cost});
+        corrections.push(auctionName(row)+"："+auctionYen(item.cost)+" → "+auctionYen(cost));
+      }
+    } else if(match && !choice) questions.push(row);
+    else fresh.push(row);
+  }
+  const parts=[];
+  if(fresh.length) parts.push("✅ "+fresh.length+"件を登録しました");
+  if(corrections.length) parts.push(corrections.length+"件の原価を直しました（"+corrections.join("、")+"）");
+  if(linked) parts.push("仕入れ先のURLを登録しました");
+  if(!parts.length) parts.push("新しい落札はありません");
+  const count=(label,n)=>{ if(n) parts.push(label+" "+n+"件"); };
+  count("金額待ち",waiting);
+  count("同じ時計か確かめたいもの",questions.length);
+  count("前に消したもの",removed);
+  count("日付が正しくないもの",badDate);
+  count("読めないもの",data.invalid);
+  count("編集中なので次に直します",busy);
+  if(differences.length) parts.push("額が違うが直していないもの "+differences.length+"件（"+differences.join("、")+"）");
+  const names=fresh.slice(0,10).map(row=>[auctionName(row),...auctionNotes(row)].join("　"));
+  if(fresh.length>10) names.push("ほか"+(fresh.length-10)+"件");
+  const keep=!!(questions.length || differences.length || fresh.some(row=>auctionNotes(row).length));
+  return {fresh,questions,changes,corrections,message:[parts.join("／"),...names].join("\n"),keep};
+}
+
+function AuctionImport({rows,items,onChoose,onClose}){
+  if(!rows.length) return null;
+  const current=readAuctions(JSON.stringify({type:"rakusatsu",v:1,items:rows.map(r=>r.entry)}),items);
+  return <Modal title="これは同じ時計ですか？" width={920} onClose={onClose}>
+    {current.rows.filter(r=>!r.existing.length).map(row=>{
+      const m=row.match;
+      return <div key={row.number} style={{display:"grid",gridTemplateColumns:"1fr 1fr auto",gap:16,padding:"16px 0",borderBottom:"1px solid #ddd",overflowWrap:"anywhere"}}>
+        <div>{row.title}<br/>{row.date}　{auctionYen(row.cost)}　<a href={row.url} target="_blank" rel="noopener noreferrer">出品 ↗</a></div>
+        <div>{m ? <>{m.managementNumber}　{m.productName}<br/>{m.purchaseDate}　{auctionYen(m.cost)}</> : "似ている商品はなくなりました"}</div>
+        <div>
+          <button disabled={!m} style={btnS("secondary")} onClick={()=>onChoose(row,"same")}>同じ</button>
+          <button style={btnS("primary")} onClick={()=>onChoose(row,"different")}>別の時計</button>
+        </div>
+      </div>;
+    })}
+    <button style={btnS("ghost")} onClick={onClose}>閉じる</button>
+  </Modal>;
+}
+
 
 function CostImportModal({plans,onApply,onClose}) {
   const kinds = ["入れる","確定の印だけ","変わらない","入れない","明細がまだの行"];
@@ -4385,7 +4393,7 @@ function DesktopTable({ items, selectedId, selectedBundleId, onRowClick, onBundl
 // ═══════════════════════════════════════════════════════════════
 // Desktop App Layout
 // ═══════════════════════════════════════════════════════════════
-function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, onAuctionImport, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
+function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, auctionEditor, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
   const [selectedId, setSelectedId] = useState(null);
   const [selectedBundleGroupId, setSelectedBundleGroupId] = useState(null);
   const [formKey, setFormKey]       = useState(0);
@@ -4441,6 +4449,13 @@ function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onReli
   const bundleLeader = bundleGroupItems.find(i=>i.isBundleLeader) || bundleGroupItems[0];
   const bundleMembers = bundleGroupItems.filter(i=>i!==bundleLeader);
 
+  React.useLayoutEffect(()=>{
+    auctionEditor.current={
+      selectedId:showRight && !updated ? selectedId : null,
+      groupId:showRight && !updated ? selectedBundleGroupId : null,
+      syncedItem,setSyncedItem
+    };
+  });
   const startDrag = (e) => {
     e.preventDefault();
     const startX = e.clientX, startW = panelW;
@@ -4543,7 +4558,6 @@ function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onReli
           {ebayAuth?.accessToken && ebayAuth?.tokenExpiry > Date.now() && (
             <button onClick={()=>setShowSync(true)} style={btnS("secondary",{fontSize:12,padding:"5px 14px",color:C.green,borderColor:`${C.green}40`})}>🔄 同期</button>
           )}
-          <AuctionImport items={items} onRegister={onAuctionImport} showToast={showToast}/>
           <label style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}
             onClick={e=>{
               if (selectedId || selectedBundleGroupId) {
@@ -4701,8 +4715,6 @@ function App() {
   const latestItems = useRef(items);
   const [blocked,setBlocked] = useState(false);
   const [saveFailed,setSaveFailed] = useState(false);
-  const [pendingIds,setPendingIds] = useState(null);
-  const finishImport = useRef(null);
   React.useLayoutEffect(()=>{ latestItems.current=items; },[items]);
 
   const stopSaving = ()=>{
@@ -4717,11 +4729,10 @@ function App() {
     stopSaving();
     return false;
   };
-  const saveItems = async list=>{
+  const saveItems = list=>{
     const value=JSON.stringify(list);
     if (!canSave()) return;
-    const saved=await window.storage.set(itemKey,value);
-    if (!saved) return;
+    try { localStorage.setItem(itemKey,value); } catch { return; }
     lastStored.current=value;
     if (saveFailed && canSave()) setSaveFailed(false);
   };
@@ -4810,20 +4821,6 @@ function App() {
     saveItems(items);
     if(items.length > 0) setHadItemsBefore(true);
   },[items,loaded,hadItemsBefore]);
-  useEffect(()=>{
-    if (!pendingIds) return;
-    const current=new Set(items.map(i=>i.id));
-    let stored=new Set();
-    try {
-      stored=new Set(JSON.parse(localStorage.getItem(itemKey)).map(i=>i.id));
-    } catch {}
-    const added=pendingIds.filter(id=>current.has(id));
-    const failed=added.some(id=>!stored.has(id));
-    if (failed) setSaveFailed(true);
-    setPendingIds(null);
-    finishImport.current(failed ? null : pendingIds.length-added.length);
-    finishImport.current=null;
-  },[items,pendingIds]);
   useEffect(() => { if(!loaded) return; window.storage.set("ebay_v3_settings", JSON.stringify(settings)).catch(()=>{}); },[settings,loaded]);
   useEffect(() => { if(!loaded) return; window.storage.set("ebay_oauth_config", JSON.stringify(ebayAuth)).catch(()=>{}); },[ebayAuth,loaded]);
 
@@ -4894,7 +4891,19 @@ function App() {
     setItems(p => p.map(i => i.ebaySynced ? { ...i, ebayListingLinked:false } : i));
     return count;
   };
-  const handleDelete       = (id)    => setItems(p => p.filter(i => i.id!==id));
+  const handleDelete = id=>{
+    const list=latestItems.current;
+    const number=auctionNumber(list.find(i=>i.id===id)?.purchaseUrl);
+    if(number && !list.some(i=>i.id!==id && auctionNumber(i.purchaseUrl)===number)){
+      try {
+        localStorage.setItem(deletedKey,JSON.stringify([...deletedAuctions().add(number)]));
+      } catch {
+        notifyAuction({message:"落札番号を保存できないため削除できませんでした"},true);
+        return;
+      }
+    }
+    setItems(p=>p.filter(i=>i.id!==id));
+  };
   const handleReturnOpen   = (item)  => setReturnItem(item);
   const handleReturnConfirm = (form) => {
     setItems(p => p.map(i => i.id===returnItem.id ? { ...i, status:"returned", ...form } : i));
@@ -5011,32 +5020,155 @@ function App() {
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   };
-  const handleAuctionImport = async (rows,finish)=>{
-    if (!canSave()) return;
-    const rate=await Promise.race([
-      fetchHistoricalRateValue(today()),
-      new Promise(resolve=>setTimeout(()=>resolve(null),5000))
-    ]);
-    if (!canSave()) return;
-    downloadBeforeImport(latestItems.current,"落札");
-    const fallback=+settings.exchangeRate;
-    const exchangeRate=rate || (Number.isFinite(fallback) && fallback>0 ? fallback : 158);
-    const additions=rows.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(row=>({
-      ...newItemDefaults(settings,"watch"),
-      category:"watch", purchaseDate:row.date, productName:row.title.trim(), source:row.source,
-      purchaseUrl:row.url, cost:auctionCost(row.cost), exchangeRate,
-      ddpSurcharge:ddpCalc("", "watch").toFixed(2), id:genId()
-    }));
-    finishImport.current=finish;
-    setItems(prev=>{
-      const known=new Set(prev.map(i=>auctionNumber(i.purchaseUrl)));
-      const start=+nextNo(prev);
-      const fresh=additions.filter(i=>!known.has(auctionNumber(i.purchaseUrl)))
-        .map((item,index)=>({...item,managementNumber:String(start+index).padStart(4,"0")}));
-      return fresh.length ? [...fresh.reverse(),...prev] : prev;
-    });
-    setPendingIds(additions.map(i=>i.id));
+  const [questions,setQuestions]=useState([]);
+  const [notices,setNotices]=useState([]);
+  const auctionEditor=useRef({});
+  const auctionState=useRef({});
+  const queue=useRef(Promise.resolve());
+  const startup=useRef(startupAuction);
+  React.useLayoutEffect(()=>{
+    auctionState.current={settings,saveFailed,splitItem,returnItem};
+  });
+  const notifyAuction=(result,persistent)=>{
+    const notice={...result,id:genId()};
+    setNotices(prev=>[...prev,notice]);
+    if(!persistent) setTimeout(()=>setNotices(prev=>prev.filter(n=>n!==notice)),8000);
   };
+
+  const handleAuctionImport=async(text,choice,targetId)=>{
+    if(!canSave()) return auctionStopped;
+    const previousFailed={message:"前の分がまだ保存できていません。利益計算アプリの画面を見てください",keep:true};
+    if(auctionState.current.saveFailed) return previousFailed;
+    const empty={message:"商品が0件です。いつものアプリ（ブラウザ）か確かめてください",keep:false};
+    if(!latestItems.current.length) return empty;
+    const parsed=readAuctions(text,latestItems.current);
+    if(!parsed) return {message:"読めないもの 1件",keep:false};
+    let rate;
+    const skipped=deletedAuctions();
+    if(parsed.rows.some(r=>!skipped.has(r.number) && !r.existing.length && !r.waiting && auctionDateValid(r.date) && choice!=="same" && (!r.match || choice))){
+      rate=await Promise.race([
+        fetchHistoricalRateValue(today()),
+        new Promise(resolve=>setTimeout(()=>resolve(null),5000))
+      ]);
+    }
+    if(!canSave()) return auctionStopped;
+    const {settings,saveFailed,splitItem,returnItem}=auctionState.current;
+    if(saveFailed) return previousFailed;
+    if(!latestItems.current.length) return empty;
+    const {selectedId,groupId,syncedItem,setSyncedItem}=auctionEditor.current;
+    const deleted=deletedAuctions();
+    const planFor=list=>{
+      const editing=new Set([selectedId,splitItem?.id,returnItem?.id]);
+      if(groupId) for(const i of list) if(i.bundleGroupId===groupId) editing.add(i.id);
+      const data=readAuctions(text,list);
+      return planAuctions(data,list,editing,deleted,choice,targetId);
+    };
+    const before=latestItems.current;
+    const plan=planFor(before);
+    const {fresh,changes,questions,message,keep}=plan;
+    if(fresh.length || plan.corrections.length) downloadBeforeImport(before,"落札");
+    if(fresh.length || changes.size){
+      const fallback=+settings.exchangeRate;
+      const exchangeRate=rate || (Number.isFinite(fallback) && fallback>0 ? fallback : 158);
+      const additions=new Map(fresh.map(row=>{
+        const cost=auctionCost(row.cost);
+        return [row.number,{
+          ...newItemDefaults(settings,"watch"),
+          category:"watch",purchaseDate:row.date,productName:row.title,source:row.source,
+          purchaseUrl:row.url,cost,importedCost:cost,exchangeRate,
+          notes:auctionNotes(row).map(n=>"落札取込："+n).join("\n"),
+          ddpSurcharge:ddpCalc("", "watch").toFixed(2),id:genId()
+        }];
+      }));
+      // 保存の effect まで終えてから次の依頼に渡す。
+      ReactDOM.flushSync(()=>{
+        setItems(prev=>{
+          const checked=planFor(prev);
+          const start=+nextNo(prev);
+          const added=checked.fresh.filter(r=>additions.has(r.number)).map((r,index)=>({
+            ...additions.get(r.number),managementNumber:String(start+index).padStart(4,"0")
+          }));
+          return [...added.reverse(),...prev.map(i=>checked.changes.has(i.id) ? {...i,...checked.changes.get(i.id)} : i)];
+        });
+        if(syncedItem && changes.has(syncedItem.id)) setSyncedItem(null);
+      });
+      if(stopped.current) return auctionStopped;
+      let stored=new Map();
+      try { stored=new Map(JSON.parse(localStorage.getItem(itemKey)).map(i=>[i.id,i])); } catch {}
+      if([...additions.values()].some(i=>!stored.has(i.id)) ||
+          [...changes].some(([id,fields])=>Object.entries(fields).some(([key,value])=>stored.get(id)?.[key]!==value))){
+        ReactDOM.flushSync(()=>setSaveFailed(true));
+        return {message:"保存できませんでした。利益計算アプリの画面を見てください",keep:true};
+      }
+    }
+    if(!choice){
+      const received=new Set(parsed.rows.map(r=>r.number));
+      setQuestions(prev=>[...prev.filter(r=>!received.has(r.number)),...questions]);
+    }
+    return {message,keep};
+  };
+
+  const enqueueAuction=(text,choice,targetId,persistent=false)=>{
+    const run=async()=>{
+      let result;
+      try { result=await handleAuctionImport(text,choice,targetId); }
+      catch { result=auctionStopped; }
+      notifyAuction(result,persistent);
+      return result;
+    };
+    queue.current=queue.current.then(run,run);
+    return queue.current;
+  };
+  const chooseAuction=(row,choice)=>{
+    setQuestions(prev=>prev.filter(r=>r.number!==row.number));
+    enqueueAuction(JSON.stringify({type:"rakusatsu",v:1,items:[row.entry]}),choice,row.match?.id);
+  };
+
+  useEffect(()=>{
+    if(!loaded) return;
+    startupAuction=null;
+    if(blocked || !navigator.locks || !window.BroadcastChannel){
+      if(startup.current!=null){
+        startup.current=null;
+        notifyAuction(auctionStopped,true);
+      }
+      return;
+    }
+    const controller=new AbortController();
+    const timeout=()=>{
+      if(startup.current!=null){
+        startup.current=null;
+        notifyAuction({message:"ほかのタブで利益計算アプリが開いています。このタブを閉じて、もう一度ボードのボタンを押してください"},true);
+      }
+    };
+    const timer=setTimeout(timeout,5000);
+    let release;
+    navigator.locks.request("ebay-calc-rakusatsu-leader",{signal:controller.signal},async()=>{
+      if(stopped.current || controller.signal.aborted) return;
+      clearTimeout(timer);
+      const channel=new BroadcastChannel("ebay-calc-rakusatsu");
+      channel.onmessage=({data})=>{
+        if(stopped.current || data?.type!=="send" || typeof data.text!=="string") return;
+        const {id,text}=data;
+        channel.postMessage({type:"ok",id});
+        enqueueAuction(text).then(result=>channel.postMessage({type:"done",id,...result}));
+      };
+      if(startup.current!=null){
+        const text=startup.current;
+        startup.current=null;
+        enqueueAuction(text,null,null,true);
+      }
+      await new Promise(resolve=>{ release=resolve; });
+      channel.onmessage=null;
+      queue.current.finally(()=>channel.close());
+    }).catch(()=>{ if(!controller.signal.aborted) timeout(); });
+    return ()=>{
+      clearTimeout(timer);
+      controller.abort();
+      release?.();
+    };
+  },[loaded,blocked]);
+
   const handleCostImport = updates => {
     downloadBeforeImport(items,"実費");
     setItems(prev=>prev.map(i=>updates.has(i.id) ? {...i,...updates.get(i.id)} : i));
@@ -5081,7 +5213,7 @@ function App() {
         onCreateBundle={handleCreateBundle} onBundleSaveEdit={handleBundleSaveEdit}
         onBundleDissolve={handleBundleDissolve} onBundleAddMember={handleBundleAddMember}
         onSplit={setSplitItem} onSplitConfirm={handleSplitConfirm}
-        onAuctionImport={handleAuctionImport}
+        auctionEditor={auctionEditor}
         onCostImport={handleCostImport} onImport={handleImport} onExport={handleExport}
         returnItem={returnItem}   setReturnItem={setReturnItem}
         splitItem={splitItem}     setSplitItem={setSplitItem}
@@ -5089,6 +5221,13 @@ function App() {
         ebayAuth={ebayAuth}       onEbayAuthChange={setEbayAuth}
         onClearSoldListingLinks={handleClearSoldListingLinks}
       />
+      <AuctionImport rows={questions} items={items} onChoose={chooseAuction} onClose={()=>setQuestions([])}/>
+      </div>
+      <div style={{position:"fixed",top:12,right:16,zIndex:510,maxWidth:"min(480px,90vw)",maxHeight:"42vh",overflow:"auto"}}>
+        {notices.map(n=><div key={n.id} role="status" style={{background:C.card,color:C.text,padding:14,marginBottom:6,boxShadow:C.shadowMd,borderRadius:10,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>
+          <button style={btnS("ghost",{float:"right"})} onClick={()=>setNotices(prev=>prev.filter(v=>v!==n))}>閉じる</button>
+          {n.message}
+        </div>)}
       </div>
       {saveFailed && <div role="alert" style={{position:"fixed",bottom:16,left:"50%",transform:"translateX(-50%)",background:C.redLo,color:C.red,padding:16,zIndex:550,boxShadow:C.shadowMd}}>
         保存できませんでした。この画面を閉じずに控えを取ってください

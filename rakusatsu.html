@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>落札取込</title>
+<style>
+body{margin:20px;background:#f3f5fa;color:#233351;font:15px/1.6 system-ui}
+h1{font-size:17px}p{white-space:pre-wrap;overflow-wrap:anywhere}
+button{background:#234ca5;color:white;border:none;border-radius:8px;padding:8px 24px;cursor:pointer}
+</style>
+<h1>落札取込</h1>
+<p role="status">利益計算アプリに接続しています…</p>
+<p hidden>利益計算アプリの画面を見てください</p>
+<button onclick="window.close()">閉じる</button>
+<script>
+(()=>{
+  const output=document.querySelector("p");
+  const text=new URLSearchParams(location.hash.slice(1)).get("d");
+  history.replaceState(null,"",location.pathname+location.search);
+  let data;
+  try { data=JSON.parse(text); } catch {}
+  if(data?.type!=="rakusatsu" || data.v!==1 || !Array.isArray(data.items)){
+    output.textContent="入札ボードのボタンから開いてください";
+    return;
+  }
+  const id=crypto.randomUUID();
+  const channel=new BroadcastChannel("ebay-calc-rakusatsu");
+  let accepted=false;
+  function end(message,keep){
+    clearTimeout(timer);
+    channel.close();
+    output.textContent=message;
+    if(keep) output.nextElementSibling.hidden=false;
+    else setTimeout(()=>window.close(),5000);
+  }
+  let timer=setTimeout(async()=>{
+    let busy=true;
+    try {
+      const {held}=await navigator.locks.query();
+      busy=held.some(lock=>lock.name==="ebay-calc-rakusatsu-leader");
+    } catch {}
+    if(accepted) return;
+    if(busy) return end("利益計算アプリに確認の窓が出ていないか見て、もう一度ボードのボタンを押してください",true);
+    channel.close();
+    try { window.resizeTo(1500,900); } catch {}
+    location.replace("./index.html#rakusatsu="+encodeURIComponent(text));
+  },3000);
+  channel.onmessage=({data})=>{
+    if(data?.id!==id) return;
+    if(data.type==="done"){
+      accepted=true;
+      end(data.message,data.keep);
+    } else if(data.type==="ok" && !accepted){
+      accepted=true;
+      clearTimeout(timer);
+      output.textContent="登録しています…";
+      timer=setTimeout(()=>end("利益計算アプリの画面を確かめてください",true),30000);
+    }
+  };
+  channel.postMessage({type:"send",id,text});
+})();
+</script>
+</html>
