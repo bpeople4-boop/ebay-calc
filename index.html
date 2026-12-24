@@ -790,9 +790,17 @@ function CardSection({ title, children, disabled }) {
 // ═══════════════════════════════════════════════════════════════
 // ItemForm（商品登録・編集）
 // ═══════════════════════════════════════════════════════════════
+function galleryFields(g) {
+  return {
+    galleryNo:g?.no ?? "", galleryModel:g?.model ?? "", galleryLabel:g?.label ?? "",
+    bidCond:g?.cond ?? "", importedGalleryNo:g?.no ?? ""
+  };
+}
+
 function newItemDefaults(settings,category) {
   const catS = getCatSettings(category, settings);
   return {
+    ...galleryFields(),
     purchaseDate:today(), productName:"", category:"", source:"", purchaseUrl:"",
     cost:"", storageShipping:0, isJunk:false, junkDate:today(),
     serialNumber:"", auctRevoId:"",
@@ -826,6 +834,25 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListi
       actualPromoFeeUSD: "",
     } : {}),
   });
+  const [galleryDraft,setGalleryDraft]=useState(null);
+  const finishGalleryNo=()=>{
+    if(galleryDraft===null) return form;
+    setGalleryDraft(null);
+    const galleryNo=galleryDraft.trim().replace(/[０-９ＮｎＯｏ．＃]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xfee0))
+      .replace(/^(?:No\.|№|#)\s*/i,"").replace(/^0+/,"");
+    if(!/^\d{0,5}$/.test(galleryNo)){
+      alert("No. は数字で入れてください");
+      return form;
+    }
+    if(galleryNo===form.galleryNo) return form;
+    const next={...form,galleryNo,galleryModel:"",galleryLabel:""};
+    setForm(next);
+    return next;
+  };
+  const galleryInfo=[
+    [form.galleryModel,form.galleryLabel].filter(Boolean).join("　"),
+    form.bidCond && "入札のとき "+form.bidCond
+  ].filter(Boolean).join("　／　");
   const [rateLoading, setRateLoading] = useState(false);
   const [rateError,   setRateError]   = useState("");
   const [showOffer,   setShowOffer]   = useState(false);
@@ -1047,6 +1074,13 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListi
         </div>
         <CopyField label="シリアルナンバー" value={form.serialNumber} onChange={set("serialNumber")} placeholder="例：123456" />
         <CopyField label="オークレボ管理番号" value={form.auctRevoId} onChange={handleAuctRevoIdChange} placeholder="例：2585165" />
+        {form.category==="watch" && <div style={{gridColumn:"1/-1"}}>
+          <label style={{fontFamily:C.jp,fontSize:12,color:C.textSub}}>ギャラリーの No.
+            <input style={inpS({marginTop:4})} value={galleryDraft ?? form.galleryNo}
+              onChange={e=>setGalleryDraft(e.target.value)} onBlur={finishGalleryNo} />
+          </label>
+          {galleryInfo && <div style={{fontFamily:C.jp,fontSize:11,color:C.textSub,marginTop:4}}>{galleryInfo}</div>}
+        </div>}
         <UrlField label="仕入れURL" value={form.purchaseUrl} onChange={set("purchaseUrl")} placeholder="https://..." col="1/-1" />
         <div style={{ gridColumn:"1/-1" }}>
           <label style={{ display:"flex", alignItems:"center", gap:8, cursor:"pointer", fontFamily:C.jp, fontSize:13, color:C.textSub }}>
@@ -1408,7 +1442,7 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListi
             {feeWarn && <div style={{ background:C.amberLo, border:`1px solid ${C.amber}40`, borderRadius:8, padding:"8px 12px", fontFamily:C.jp, fontSize:12, color:C.amber }}>⚠️ 実績手数料未入力。空欄のまま保存すると概算値が使われます。</div>}
             {catError && <div style={{ background:"#fffbe6", border:"1px solid #f5a623", borderRadius:8, padding:"8px 12px", fontFamily:C.jp, fontSize:12, color:"#b07800" }}>⚠️ カテゴリが選択されていません。選択してから保存してください。</div>}
             <div style={{ display:"flex", gap:10 }}>
-              <button onClick={()=>{ if(catError) return; onSave({ ...form, ddpSurcharge:form.destination==="us"?autoDdp:"0" }); }}
+              <button onClick={()=>{ if(catError) return; onSave({ ...finishGalleryNo(), ddpSurcharge:form.destination==="us"?autoDdp:"0" }); }}
                 style={btnS("primary",{ flex:1, justifyContent:"center", padding:13, fontSize:15, opacity:catError?0.4:1 })}>
                 {initial.id?"更新する":"追加する"}
               </button>
@@ -3613,6 +3647,15 @@ function auctionCost(value) {
   return /^\d+$/.test(digits) && Number.isSafeInteger(+digits) && +digits>0 ? String(+digits) : "";
 }
 
+function readGallery(g) {
+  if(typeof g?.no!=="string" || !/^\d{1,5}$/.test(g.no) || !Number(g.no) ||
+     typeof g.model!=="string" || !g.model.trim()) return null;
+  return {
+    no:String(Number(g.no)), model:g.model, label:typeof g.label==="string" ? g.label : "",
+    cond:["EXC+5","Near MINT"].includes(g.cond) ? g.cond : ""
+  };
+}
+
 function readAuctions(text, items) {
   let data;
   try { data = JSON.parse(text.trim()); } catch { return null; }
@@ -3649,7 +3692,7 @@ function readAuctions(text, items) {
     }
     rows.push({number,title:title.trim(),url:url.trim(),source,date,cost:String(price??""),
       dateNote:typeof dateNote==="string"?dateNote:"", notes:Array.isArray(notes)?notes.filter(n=>typeof n==="string"):[],
-      match,waiting:price===null,existing,entry,confirmed:entry.confirmed===true});
+      gallery:readGallery(entry.gallery),match,waiting:price===null,existing,entry,confirmed:entry.confirmed===true});
   }
   rows.sort((a,b)=>a.date.localeCompare(b.date));
   return {rows,invalid};
@@ -3666,18 +3709,38 @@ const auctionNotes=row=>[row.dateNote,...row.notes].filter(Boolean);
 
 function planAuctions(data,items,editing,deleted,choice,targetId){
   const fresh=[], questions=[], changes=new Map(), differences=[], corrections=[];
-  let removed=0, badDate=0, waiting=0, busy=0, linked=0;
+  let removed=0, badDate=0, waiting=0, linked=0;
+  const busy=new Set(), galleryIds=new Set();
+  const update=(item,fields)=>{
+    if(editing.has(item.id)){ busy.add(item.id); return false; }
+    changes.set(item.id,{...changes.get(item.id),...fields});
+    return true;
+  };
+  const applyGallery=(item,gallery)=>{
+    if(!gallery || item.splitFromId) return;
+    const {galleryNo,importedGalleryNo}=item;
+    const fields=galleryFields(gallery);
+    const same=Number(galleryNo)===Number(gallery.no);
+    if((!galleryNo && !importedGalleryNo) ||
+       (galleryNo && Number(galleryNo)===Number(importedGalleryNo) && !same)){
+      if(update(item,fields)) galleryIds.add(item.id);
+    } else if(same){
+      const missing=Object.entries(fields).filter(([key,value])=>!item[key] && value);
+      if(missing.length && update(item,Object.fromEntries(missing))) galleryIds.add(item.id);
+    }
+  };
   for(const row of data.rows){
     const {number,existing,match,cost}=row;
     if(deleted.has(number)){ removed++; continue; }
     if(choice==="same"){
       const target=items.find(i=>i.id===targetId);
       if(!existing.length && target && !auctionNumber(target.purchaseUrl)){
-        if(editing.has(target.id)) busy++;
-        else { changes.set(target.id,{purchaseUrl:row.url}); linked++; }
+        if(update(target,{purchaseUrl:row.url})) linked++;
+        applyGallery(target,row.gallery);
       }
       continue;
     }
+    if(!choice) for(const item of existing) applyGallery(item,row.gallery);
     if(row.waiting){ waiting++; continue; }
     if(!auctionDateValid(row.date)){ badDate++; continue; }
     if(existing.length){
@@ -3687,9 +3750,7 @@ function planAuctions(data,items,editing,deleted,choice,targetId){
       if(existing.length!==1 || item.relistFromId || item.splitFromId ||
           !item.importedCost || +item.importedCost!==+item.cost){
         differences.push(auctionName(row)+"：今 "+auctionYen(item.cost)+"／正しい額 "+auctionYen(cost));
-      } else if(editing.has(item.id)) busy++;
-      else {
-        changes.set(item.id,{cost,importedCost:cost});
+      } else if(update(item,{cost,importedCost:cost})){
         corrections.push(auctionName(row)+"："+auctionYen(item.cost)+" → "+auctionYen(cost));
       }
     } else if(match && !choice) questions.push(row);
@@ -3698,6 +3759,7 @@ function planAuctions(data,items,editing,deleted,choice,targetId){
   const parts=[];
   if(fresh.length) parts.push("✅ "+fresh.length+"件を登録しました");
   if(corrections.length) parts.push(corrections.length+"件の原価を直しました（"+corrections.join("、")+"）");
+  if(galleryIds.size) parts.push("No. を"+galleryIds.size+"件に入れました");
   if(linked) parts.push("仕入れ先のURLを登録しました");
   if(!parts.length) parts.push("新しい落札はありません");
   const count=(label,n)=>{ if(n) parts.push(label+" "+n+"件"); };
@@ -3706,12 +3768,12 @@ function planAuctions(data,items,editing,deleted,choice,targetId){
   count("前に消したもの",removed);
   count("日付が正しくないもの",badDate);
   count("読めないもの",data.invalid);
-  count("編集中なので次に直します",busy);
+  count("編集中なので次に直します",busy.size);
   if(differences.length) parts.push("額が違うが直していないもの "+differences.length+"件（"+differences.join("、")+"）");
   const names=fresh.slice(0,10).map(row=>[auctionName(row),...auctionNotes(row)].join("　"));
   if(fresh.length>10) names.push("ほか"+(fresh.length-10)+"件");
   const keep=!!(questions.length || differences.length || fresh.some(row=>auctionNotes(row).length));
-  return {fresh,questions,changes,corrections,message:[parts.join("／"),...names].join("\n"),keep};
+  return {fresh,questions,changes,corrections,galleryCount:galleryIds.size,message:[parts.join("／"),...names].join("\n"),keep};
 }
 
 function AuctionImport({rows,items,onChoose,onClose}){
@@ -4164,6 +4226,10 @@ function DesktopTable({ items, selectedId, selectedBundleId, onRowClick, onBundl
             {indent && <span style={{ width:14, flexShrink:0, borderLeft:`2px solid ${C.border}`, height:14, display:"inline-block", marginLeft:6 }}/>}
             <div style={{ minWidth:0 }}>
               <div style={{ fontFamily:C.jp, fontSize:13, fontWeight:600, color:item.status==="purchaseReturned"?C.muted:C.text, overflow:"hidden", textOverflow:"ellipsis", display:"-webkit-box", WebkitLineClamp:2, WebkitBoxOrient:"vertical", lineHeight:1.4, textDecoration:item.status==="purchaseReturned"?"line-through":"none" }}>{item.isJunk&&"💀 "}{item.productName||"—"}</div>
+              {item.category==="watch" && item.galleryNo &&
+                <div title={item.galleryLabel || ""} style={{fontFamily:C.jp,fontSize:11,color:C.textSub}}>
+                  No.{item.galleryNo}{item.galleryModel && "　"+item.galleryModel}
+                </div>}
               {item.ebaySynced ? (
                 <div style={{ display:"inline-block", marginTop:3, fontSize:10, color:C.amber, background:C.amberLo, border:`1px solid ${C.amber}40`, borderRadius:4, padding:"1px 6px", fontFamily:C.jp, fontWeight:700 }}>売却紐付け済み</div>
               ) : item.ebayListingLinked ? (
@@ -4936,7 +5002,7 @@ function App() {
   const handleSplitConfirm = (parts) => {
     const orig = splitItem;
     const newItems = parts.map((p, i) => ({
-      ...orig, id: genId(),
+      ...orig, ...galleryFields(), id: genId(),
       managementNumber: i === 0 ? orig.managementNumber : nextNo([...items, ...parts.slice(0,i).map((_,j)=>({managementNumber:String(+orig.managementNumber+j+1)}))]),
       productName: p.name, cost: orig.relistFromId ? 0 : +p.cost || 0,
       ...(orig.relistFromId ? { relistShare: +p.share || 0 } : {}),
@@ -5066,14 +5132,14 @@ function App() {
     const before=latestItems.current;
     const plan=planFor(before);
     const {fresh,changes,questions,message,keep}=plan;
-    if(fresh.length || plan.corrections.length) downloadBeforeImport(before,"落札");
+    if(fresh.length || plan.corrections.length || plan.galleryCount) downloadBeforeImport(before,"落札");
     if(fresh.length || changes.size){
       const fallback=+settings.exchangeRate;
       const exchangeRate=rate || (Number.isFinite(fallback) && fallback>0 ? fallback : 158);
       const additions=new Map(fresh.map(row=>{
         const cost=auctionCost(row.cost);
         return [row.number,{
-          ...newItemDefaults(settings,"watch"),
+          ...newItemDefaults(settings,"watch"), ...galleryFields(row.gallery),
           category:"watch",purchaseDate:row.date,productName:row.title,source:row.source,
           purchaseUrl:row.url,cost,importedCost:cost,exchangeRate,
           notes:auctionNotes(row).map(n=>"落札取込："+n).join("\n"),
