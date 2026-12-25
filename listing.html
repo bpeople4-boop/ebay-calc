@@ -5,6 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>eBay 出品アプリ</title>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700&family=DM+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <script>
+    const listingInbox = {version:0};
+    function receiveItem(){
+      if(!location.hash.startsWith('#item=')) return;
+      const raw=location.hash.slice(6);
+      history.replaceState(history.state,'',location.pathname+location.search);
+      try { listingInbox.id=decodeURIComponent(raw); } catch { listingInbox.id=''; }
+      listingInbox.version++;
+      listingInbox.dispatch?.();
+    }
+    window.addEventListener('hashchange',receiveItem);
+    receiveItem();
+  </script>
   <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
@@ -1365,20 +1378,33 @@ function makeStockValue(items) {
   };
   return stockValue;
 }
-function watchCost(revoId,manual){
+function stockItems(){
+  try{
+    const rows=JSON.parse(localStorage.getItem('ebay_v2_items'));
+    if(Array.isArray(rows)) return rows;
+  }catch{}
+  return [];
+}
+const numberOf=item=>normalizeRevoId(item?.auctRevoId??'');
+function watchCost(revoId,manual,stockItemId){
   const id=normalizeRevoId(revoId??'');
   const fallback={cost:/^\d+$/.test(manual)&&Number.isSafeInteger(+manual)&&+manual>0?+manual:null,manual:true};
-  if(!id) return fallback;
+  if(!id && stockItemId==null) return fallback;
   try{
-    const items=JSON.parse(localStorage.getItem('ebay_v2_items')||'[]');
-    if(!Array.isArray(items)) return fallback;
+    const items=stockItems();
     const matches=items.filter(i=>!['sold','returned','purchaseReturned'].includes(i.status)
       && !i.isJunk && (!i.saleDate||String(i.saleDate).startsWith('1900'))
-      && normalizeRevoId(i.auctRevoId??'')===id);
-    fallback.warn=matches.some(i=>String(i.auctRevoId)!==id);
+      && (stockItemId!=null?i.id===stockItemId:numberOf(i)===id));
+    if(stockItemId==null) fallback.warn=matches.some(i=>String(i.auctRevoId)!==id);
     if(matches.length!==1||matches[0].bundleGroupId) return fallback;
-    const cost=makeStockValue(items)(matches[0]);
-    if(Number.isFinite(cost)&&cost>0) return {cost,warn:fallback.warn,manual:false};
+    const item=matches[0], sheet=numberOf(item);
+    fallback.stored=item.status==='stored';
+    fallback.warn=!!sheet && String(item.auctRevoId)!==sheet;
+    if(stockItemId!=null && id && sheet!==id) return {cost:null,mismatch:sheet
+      ?'利益計算シートの管理番号と違います（下書き：'+id+'／シート：'+sheet+'）'
+      :'利益計算シートに管理番号を入れてください'};
+    const cost=makeStockValue(items)(item);
+    if(Number.isFinite(cost)&&cost>0) return {...fallback,cost,manual:false};
   }catch{}
   return fallback;
 }
@@ -1513,10 +1539,70 @@ function galleryLabel(k){
   const detail=k.sub||(k.merged_colors?.length>=2?'色'+k.merged_colors.length+'つ':k.color);
   return 'No.'+k.no+' '+(k.title||k.name)+(detail?'・'+detail:'')+'（'+state+'）';
 }
-function GalleryPicker({pick,color,onPick,onRemove,needsBuild}){
-  const [cards,setCards]=useState([]);
+const hasNo=n=>String(n??'').trim()!==''&&Number.isFinite(+n);
+const sameNo=(a,b)=>hasNo(a)&&hasNo(b)&&+a===+b;
+const bidState=i=>i.bidCond==='EXC+5'?'Exc+5':i.bidCond==='Near MINT'?'Near MINT':'';
+const hasFields=d=>[d.brand,d.model,d.wRefNumber,d.wSlotDial,d.listPriceUsd].some(v=>String(v??'').trim());
+const canFill=d=>!hasFields(d)&&!d.galleryPick&&!d.finalTitleConfirmed&&!d.finalTitleInput&&!d.ebayTitle&&!d.draftReady&&!d.draftCreatedAt;
+function galleryCards(rows){
+  return rows.flatMap(d=>d.lines.flatMap(l=>l.models.flatMap(m=>m.kinds.map(k=>({
+    survey:d.survey??d.brand.survey,brand_id:d.brand.id,line_name:l.name,model:String(m.model),kind:k
+  })))));
+}
+async function resolveCard(item,previous,choose=true){
+  if(!hasNo(item.galleryNo)) return {};
+  const messages=[];
+  try{
+    const rows=await readGallery(),cards=galleryCards(rows);
+    const moved=Object.assign({},...rows.map(d=>d.moved??d.brand.moved));
+    function follow(no){
+      const seen=new Set();
+      while(!cards.some(c=>+c.kind.no===no)&&hasNo(moved[no])&&!seen.has(no)){
+        seen.add(no);
+        no=+moved[no];
+      }
+      return no;
+    }
+    const no=follow(+item.galleryNo);
+    if(hasNo(previous)&&follow(+previous)!==no) messages.push('下書きは No.'+previous+'、利益計算シートは No.'+item.galleryNo);
+    if(!choose) return {messages};
+    const card=cards.find(c=>+c.kind.no===no),refNo=String(item.galleryModel??'').trim();
+    if(!card||(refNo&&refNo!==card.model)){
+      const brand=cards.find(c=>c.model===refNo)?.brand_id||card?.brand_id||'';
+      messages.push('No. に合うカードが見つかりません。型番を確認してください');
+      return {messages,start:{cards,filter:{brand,refNo}}};
+    }
+    if(!refNo&&!confirm(item.productName+'\n'+galleryLabel(card.kind)+' '+card.brand_id+' '+card.model+'\nこの時計で合っていますか？')) return {};
+    const notice=no!==+item.galleryNo?'No.'+item.galleryNo+' は No.'+no+' にまとまりました':'';
+    if(card.kind.merged_colors?.length>=2) return {messages,start:{cards,filter:{pending:card},notice}};
+    return {messages,card,notice};
+  }catch(e){ return {messages:[e.message]}; }
+}
+function cardValues({brand_id,line_name,model,kind,survey},selected,condition,picked_at,bid='',mode='manual'){
+  const side=condition==='EXC+5'?'Exc+5':condition;
+  const conflict=bid&&side!==bid;
+  const priceRec=recommendPrices(kind,survey,picked_at);
+  const price=conflict&&mode==='existing'?null:priceRec[priceSide(side)]?.recUsd;
+  const [brand='',brandSpec=brand]=GALLERY_BRAND_NAMES[brand_id]||[];
+  const line=GALLERY_LINES[line_name]||'';
+  const unknown=galleryJapanese(line_name)&&!line;
+  const colors=galleryColors(selected||kind.color||'');
+  const messages=[];
+  if(!brand) messages.push('このブランドの英語の書き方がまだありません（手で入れてください）');
+  if(unknown) messages.push('ラインの英語の名前がまだありません（手で入れてください）');
+  if(!side&&mode!=='manual') messages.push('状態を選ぶと値段が入ります');
+  if(conflict&&mode!=='new') messages.push('入札のときは '+bid+' です。'+(mode==='existing'?'状態を確かめて押してください':''));
+  return {messages,values:{
+    priceRec,listPriceUsd:String(price??''),priceEdited:false,priceChoice:null,
+    galleryPick:{brand_id,kind_id:kind.id,no:kind.no,model,line_name,picked_at,brandSpec,...colors},
+    galleryColor:selected,brand,model:line,wRefNumber:line_name==='バルボア'||(unknown&&galleryJapanese(model))?'':model,
+    wSlotDial:colors.dialTitle?colors.dialTitle+' Dial':'',finalTitleConfirmed:false
+  }};
+}
+function GalleryPicker({pick,color,onPick,onRemove,needsBuild,start}){
+  const [cards,setCards]=useState(start?.cards??[]);
   const [status,setStatus]=useState('');
-  const [filter,setFilter]=useState({});
+  const [filter,setFilter]=useState(start?.filter??{});
   const {brand='',refNo='',number='',pending}=filter;
   async function loadGallery(){
     setFilter({});
@@ -1524,9 +1610,7 @@ function GalleryPicker({pick,color,onPick,onRemove,needsBuild}){
     setStatus('読み込み中…');
     try{
       const rows=await readGallery();
-      setCards(rows.flatMap(d=>d.lines.flatMap(l=>l.models.flatMap(m=>m.kinds.map(k=>({
-        survey:d.survey??d.brand.survey,brand_id:d.brand.id,line_name:l.name,model:String(m.model),kind:k
-      }))))));
+      setCards(galleryCards(rows));
       setStatus('');
     }catch(error){ setStatus(error.message); }
   }
@@ -1538,7 +1622,8 @@ function GalleryPicker({pick,color,onPick,onRemove,needsBuild}){
       setFilter({...filter,pending:card});
       return;
     }
-    onPick(card,selected);
+    const origin=card===start?.filter.pending?start:null;
+    if(onPick(card,selected,origin)===false&&origin) return;
     setFilter({...filter,pending:null});
   }
   return <div style={{display:'grid',gap:6,gridTemplateColumns:'minmax(0,1fr)',fontSize:12}}>
@@ -1578,28 +1663,34 @@ function App() {
   const [specBuiltPickAt,setSpecBuiltPickAt]=useState(null);
   const [titlePickAt,setTitlePickAt]=useState(null);
   const [pickerKey,setPickerKey]=useState(0);
-  function applyGalleryCard({brand_id,line_name,model,kind,survey},selected){
-    const picked_at=new Date().toISOString();
-    const rec=recommendPrices(kind,survey,picked_at);
-    const next=rec[priceSide(cond)]?.recUsd;
-    if(!confirm('入っている値を入れ替えます。よろしいですか？\n出品価格 '+(listPriceUsd?'$'+listPriceUsd:'空')+' → '+(next==null?'空（手で入れる）':'$'+next))) return;
-    setPriceRec(rec);
-    setListPriceUsd(String(next??''));
+  function applyGalleryCard(card,selected,origin){
+    if(origin&&origin.item.id!==stockItemId) return false;
+    const auto=origin&&origin.mode!=='button';
+    const {values:v,messages}=cardValues(card,selected,cond,new Date().toISOString(),origin?bidState(origin.item):'',origin?.mode);
+    const draft=collectDraftState();
+    if((!auto||hasFields(draft))&&!confirm('入っている値を入れ替えます。よろしいですか？\n出品価格 '+(listPriceUsd?'$'+listPriceUsd:'空')+' → '+(v.listPriceUsd?'$'+v.listPriceUsd:'空（手で入れる）'))) return false;
+    if(auto){
+      const rows=readDrafts();
+      const old=rows.find(d=>d.id===currentDraftId);
+      if(old&&old.stockItemId!==stockItemId){ alert('つながりが変わりました'); return false; }
+      const next={...draft,...v,label:cardLabel(v,draft.label),draftReady:null};
+      if(!allowSave(next,rows)||!saveOne(next,rows)) return false;
+      setCurrentDraftId(next.id);
+      setDraftReady(null);
+      remember(next);
+    }
+    setPriceRec(v.priceRec);
+    setListPriceUsd(v.listPriceUsd);
     setPriceEdited(false);
     setPriceChoice(null);
-    const [name='',brandSpec=name]=GALLERY_BRAND_NAMES[brand_id]||[];
-    const line=GALLERY_LINES[line_name]||'';
-    const unknown=galleryJapanese(line_name)&&!line;
-    const colors=galleryColors(selected||kind.color||'');
-    setGalleryPick({brand_id,kind_id:kind.id,no:kind.no,model,line_name,picked_at,brandSpec,...colors});
+    setGalleryPick(v.galleryPick);
     setGalleryColor(selected);
-    setBrand(name);
-    setModel(line);
-    setWRefNumber(line_name==='バルボア'||(unknown&&galleryJapanese(model))?'':model);
-    setWSlotDial(colors.dialTitle?colors.dialTitle+' Dial':'');
+    setBrand(v.brand);
+    setModel(v.model);
+    setWRefNumber(v.wRefNumber);
+    setWSlotDial(v.wSlotDial);
     setFinalTitleConfirmed(false);
-    if(!name) alert('このブランドの英語の書き方がまだありません（手で入れてください）');
-    if(unknown) alert('ラインの英語の名前がまだありません（手で入れてください）');
+    notifyListing([...messages,origin?.notice]);
   }
   const [rtab,setRtab]=useState('html');
   const [category,setCategory]=useState('watch');
@@ -1724,15 +1815,31 @@ function App() {
   const fileRef=useRef();
   const extraIdRef=useRef(1);
 
-  useEffect(()=>{
-    if(['Top MINT','MINT'].includes(cond)) setAppChoice('beautiful');
-    else if(cond==='Near MINT') setAppChoice('scuffs');
-    else setAppChoice('signs');
-  },[cond]);
-  useEffect(()=>{
-    const choice=['Top MINT','MINT'].includes(cond)?'beautiful':cond==='Near MINT'?'scuffs':'signs';
-    setWCaseChoice(choice); setWBeltChoice(choice);
-  },[cond]);
+  const appearance=c=>!c?'':['Top MINT','MINT'].includes(c)?'beautiful':c==='Near MINT'?'scuffs':'signs';
+  const [stockItemId,setStockItemId]=useState(null);
+  const [linkMenu,setLinkMenu]=useState(null);
+  const [pickerStart,setPickerStart]=useState(null);
+  const [,refreshStock]=React.useReducer(n=>n+1,0);
+  const opened=useRef({}),baseline=useRef(null),live=useRef();
+  const [revision,resetBaseline]=React.useReducer(n=>n+1,0);
+  const remember=d=>{
+    opened.current={savedAt:d?.savedAt,label:d?.label};
+    resetBaseline();
+  };
+  const stamp=d=>new Date(Math.max(Date.now(),(Date.parse(d?.savedAt)||0)+1)).toISOString();
+  function allowSave(draft,rows){
+    const old=rows.find(d=>d.id===draft.id);
+    if(currentDraftId!=null){
+      if(!old){
+        if(!confirm('ほかのタブで削除されています。新しく保存しますか？')) return false;
+        draft.id=Date.now();
+      }else if(old.draftCreatedAt&&!draftCreatedAt){
+        if(!confirm('ほかのタブで作成済みになっています。準備完了に戻すと、eBay の下書きが二重になることがあります。続けますか？')) return false;
+      }else if(old.savedAt!==opened.current.savedAt&&!confirm('ほかのタブで直されています。上書きしますか？')) return false;
+    }
+    draft.savedAt=stamp(old);
+    return true;
+  }
 
   const toggleBundle=n=>setBundles(p=>p.includes(n)?p.filter(x=>x!==n):[...p,n]);
   const toggleWatchAccessory=n=>setWAccessories(p=>p.includes(n)?p.filter(x=>x!==n):[...p,n]);
@@ -1772,11 +1879,11 @@ function App() {
   };
 
   const collectDraftState=(id=currentDraftId)=>({
-    id,
+    id,stockItemId,
     revoId:normalizeRevoId(revoId),listPriceUsd,draftReady,draftCreatedAt,
     ...(isWatch?{priceRec,priceEdited,priceChoice,costManual,bestOffer,galleryPick,galleryColor,specBuiltPickAt,titlePickAt}:{}),
     savedAt:new Date().toISOString(),
-    label:`${brand} ${model}`.trim() || '（未入力）',
+    label:`${brand} ${model}`.trim() || opened.current.label || '（未入力）',
     photos:photos.filter(p=>p.cloudinaryUrl).map(p=>({cloudinaryUrl:p.cloudinaryUrl})),
     category,pType,cond,serialBody,serialLens,hasLensSerial,appChoice,appExtras,lensOp,finOp,lensOpen,finderOpen,
     funcDef,funcCus,lensExtras,finExtras,funcExtras,bundles,noCharger,ebayTitle,titleCandidates,finalTitleInput,
@@ -1793,6 +1900,9 @@ function App() {
   };
 
   const applyDraft=draft=>{
+    remember(draft);
+    setPickerStart(null);
+    setStockItemId(draft.stockItemId??null);
     setRevoId(draft.revoId ?? '');
     setListPriceUsd(draft.listPriceUsd ?? '');
     setPriceRec(draft.priceRec ?? null);
@@ -1820,7 +1930,7 @@ function App() {
     setSpecBuiltPickAt(draft.specBuiltPickAt ?? null);
     setTitlePickAt(draft.titlePickAt ?? null);
     setPType(draft.pType ?? 'Film Camera');
-    setCond(draft.cond ?? 'Near MINT');
+    setCond(draft.cond==="EXC+5"?"Exc+5":draft.cond ?? 'Near MINT');
     setSerialBody(draft.serialBody ?? '');
     setSerialLens(draft.serialLens ?? '');
     setHasLensSerial(!!draft.hasLensSerial);
@@ -1866,8 +1976,6 @@ function App() {
     setFinalTitleConfirmed(!!draft.finalTitleConfirmed);
     setPhotos((draft.photos||[]).map(p=>({id:photoIdRef.current++, url:p.cloudinaryUrl, cloudinaryUrl:p.cloudinaryUrl, uploading:false, error:false})));
     updateExtraIdRefFromDraft(draft);
-    setTimeout(()=>setAppChoice(draft.appChoice ?? 'scuffs'),0);
-    setTimeout(()=>{setWCaseChoice(draft.wCaseChoice ?? 'scuffs');setWBeltChoice(draft.wBeltChoice ?? 'scuffs');},0);
   };
 
   const handleSave=()=>{
@@ -1878,18 +1986,23 @@ function App() {
     if(draftReady){
       const {at,...previous}=draftReady;
       const now=isWatch?buildReadySnapshot():null;
-      if(JSON.stringify(previous)!==JSON.stringify(now)) draft.draftReady=null;
+      const changedCard=isWatch&&galleryPick&&galleryPick.picked_at!==drafts.find(d=>d.id===id)?.galleryPick?.picked_at;
+      if(changedCard||JSON.stringify(previous)!==JSON.stringify(now)) draft.draftReady=null;
       if(now) draft.html=now.html;
     }
-    if(!saveOne(draft,drafts)) return;
+    if(!allowSave(draft,drafts)||!saveOne(draft,drafts)) return;
+    remember(draft);
     if(isWatch && draftReady) setHtml(draft.html);
     setDraftReady(draft.draftReady);
     setDraftCreatedAt(draft.draftCreatedAt);
-    setCurrentDraftId(id);
+    setCurrentDraftId(draft.id);
     showSaveToast(draftReady && !draft.draftReady?'準備完了を外しました（直したため）':'保存しました');
   };
 
   const handleClear=()=>{
+    remember(null);
+    setPickerStart(null);
+    setStockItemId(null);
     setRevoId('');
     setListPriceUsd('');
     setPriceRec(null);
@@ -1981,16 +2094,18 @@ function App() {
 
   const handleDeleteDraft=id=>{
     if(!writeDrafts(readDrafts().filter(x=>x.id!==id))) return;
-    if(currentDraftId===id) setCurrentDraftId(null);
+    if(currentDraftId===id){ setCurrentDraftId(null); setStockItemId(null); opened.current={}; setPickerStart(null); }
   };
 
   const handleDeleteAllDrafts=()=>{
     localStorage.removeItem(LISTING_DRAFTS_STORAGE_KEY);
     setDraftList([]);
+    setStockItemId(null); opened.current={}; setPickerStart(null);
     setCurrentDraftId(null);
   };
 
   const handleGenTitle=()=>{
+    if(isWatch&&!cond) return alert('先に状態を選んでください');
     setRtab('html');
     if(!brand.trim() || (isWatch ? !model.trim() && !wRefNumber.trim() : !model.trim())) {
       setTitleCandidates([isWatch ? 'Brand and Line or Reference Number are required.' : 'Brand and Model are required.']);
@@ -2691,8 +2806,10 @@ Style: choose from the allowed values only. Never use words from the model name.
   const confirmedEbayTitle = finalTitleConfirmed ? (ebayTitle || finalTitleInput).trim() : '';
   const readyPhotos=photos.filter(p=>p.cloudinaryUrl).map(p=>p.cloudinaryUrl);
   const readyReasons=[];
-  const stock=isWatch?watchCost(revoId,costManual):null;
-  if(isWatch&&stock.cost==null) readyReasons.push('原価が分かりません（ebay-calc に管理番号がない など）。原価を手で入れてください');
+  const stock=isWatch?watchCost(revoId,costManual,stockItemId):null;
+  const linkedItem=stockItemId==null?null:stockItems().find(i=>i.id===stockItemId);
+  if(stock?.mismatch) readyReasons.push(stock.mismatch);
+  else if(isWatch&&stock.cost==null) readyReasons.push('原価が分かりません（ebay-calc に管理番号がない など）。原価を手で入れてください');
   if(isWatch){
     if(galleryPick && specBuiltPickAt!==galleryPick.picked_at) readyReasons.push('ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
     if(galleryPick && titlePickAt!==galleryPick.picked_at) readyReasons.push('ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
@@ -2720,11 +2837,13 @@ Style: choose from the allowed values only. Never use words from the model name.
     const id=currentDraftId ?? Date.now();
     const snapshot={at:new Date().toISOString(),...buildReadySnapshot()};
     const draft={...collectDraftState(id),html:snapshot.html,draftReady:snapshot,draftCreatedAt:null};
-    if(!saveOne(draft,readDrafts())) return;
+    const rows=readDrafts();
+    if(!allowSave(draft,rows)||!saveOne(draft,rows)) return;
+    remember(draft);
     setHtml(snapshot.html);
     setDraftReady(snapshot);
     setDraftCreatedAt(null);
-    setCurrentDraftId(id);
+    setCurrentDraftId(draft.id);
     showSaveToast('準備完了にしました');
   };
 
@@ -2734,7 +2853,16 @@ Style: choose from the allowed values only. Never use words from the model name.
     .sort((a,b)=>b.draftCreatedAt.localeCompare(a.draftCreatedAt)).slice(0,20);
   const selected=candidates.filter(d=>candidateIds?.includes(d.id));
   const items=selected.map(d=>d.draftReady);
+  function candidateCost(d){
+    const result=watchCost(d.draftReady.revoId,d.costManual,d.stockItemId);
+    const mismatch=result.mismatch || watchCost(d.revoId,d.costManual,d.stockItemId).mismatch;
+    return mismatch?{cost:null,mismatch}:result;
+  }
   const csvErrors=[];
+  for(const d of selected){
+    const {mismatch}=candidateCost(d);
+    if(mismatch) csvErrors.push(d.label+' '+mismatch);
+  }
   if(candidateIds){
     if(!items.length) csvErrors.push('品をチェックしてください');
     const used=new Set(created.map(d=>d.draftReady?.revoId ?? d.revoId));
@@ -2746,18 +2874,35 @@ Style: choose from the allowed values only. Never use words from the model name.
   }
   const handleCsv=()=>{
     if(csvErrors.length) return;
+    const fresh=readDrafts();
+    const signature=rows=>JSON.stringify([
+      candidateIds.map(id=>{
+        const d=rows.find(x=>x.id===id);
+        return [d?.draftReady,d?.draftCreatedAt,d?.stockItemId];
+      }),
+      rows.filter(d=>d.draftCreatedAt).map(d=>d.draftReady?.revoId??d.revoId).sort()
+    ]);
+    setDraftList(fresh);
+    if(signature(fresh)!==signature(draftList) || selected.some(d=>candidateCost(d).mismatch)){
+      setCandidateIds(candidateIds.filter(id=>fresh.some(d=>d.id===id&&d.draftReady&&!d.draftCreatedAt)));
+      return alert('下書きが変わりました。候補を確認してください');
+    }
     downloadDraftCsv(items);
     setCsvMessage('CSV を作りました（'+items.length+'品）。Seller Hub の Reports → Uploads で上げてください。上げたら、下書きの一覧で確かめてから『作成済みにする』を押してください');
   };
   const updateDraftFlags=(ids,patch)=>{
-    const next=readDrafts().map(d=>ids.includes(d.id)?{...d,...patch}:d);
+    const rows=readDrafts();
+    const next=rows.map(d=>ids.includes(d.id)?{...d,...patch,savedAt:stamp(d)}:d);
     if(!writeDrafts(next)) return;
     if(ids.includes(currentDraftId)){
       const current=next.find(d=>d.id===currentDraftId);
-      setDraftReady(current?.draftReady ?? null);
-      setDraftCreatedAt(current?.draftCreatedAt ?? null);
+      if(current){
+        trackPatch(rows.find(d=>d.id===currentDraftId),current,patch);
+        if('draftReady' in patch) setDraftReady(patch.draftReady);
+        if('draftCreatedAt' in patch) setDraftCreatedAt(patch.draftCreatedAt);
+      }
     }
-    setCandidateIds(prev=>prev.filter(id=>!ids.includes(id)));
+    setCandidateIds(prev=>prev?.filter(id=>!ids.includes(id)));
     setCsvMessage('');
   };
   const markCreated=ids=>{
@@ -2956,10 +3101,193 @@ Style: choose from the allowed values only. Never use words from the model name.
     </div>
   );
 
-  const filteredDrafts=draftList.filter(d=>{
+  const cardLabel=(v,fallback)=>(v.brand+' '+v.model).trim()||fallback;
+  const notifyListing=messages=>{
+    const message=messages.filter(Boolean).join('\n');
+    if(message) alert(message);
+  };
+  function trackPatch(old,next,patch){
+    if(old.savedAt===opened.current.savedAt) opened.current.savedAt=next.savedAt;
+    Object.assign(baseline.current,patch);
+  }
+  function patchCurrent(item,unlink=false){
+    const rows=readDrafts(),old=rows.find(d=>d.id===currentDraftId);
+    const id=unlink?null:item.id;
+    const number=!unlink&&!normalizeRevoId(revoId)&&numberOf(item);
+    const numberOnly=!unlink&&stockItemId===id;
+    const patch={...(numberOnly?{}:{stockItemId:id}),...(number?{revoId:number}:{})};
+    if(old){
+      if(old.stockItemId!=null && old.stockItemId!==stockItemId && old.stockItemId!==id){
+        return alert('別の商品につながっています');
+      }
+      const next={...old,savedAt:stamp(old)};
+      if(!numberOnly) next.stockItemId=id;
+      if(number&&!normalizeRevoId(old.revoId??'')) next.revoId=number;
+      if(next.stockItemId!==old.stockItemId||next.revoId!==old.revoId){
+        if(!saveOne(next,rows)) return;
+        trackPatch(old,next,{});
+      }
+    }
+    Object.assign(baseline.current,patch);
+    setStockItemId(id);
+    if(number) setRevoId(number);
+    if(unlink){ setPickerStart(null); setPickerKey(n=>n+1); }
+    if(!unlink&&old?.draftCreatedAt) alert('作成済みです');
+  }
+  function screen(){
+    const {id,savedAt,...fields}=collectDraftState();
+    return fields;
+  }
+  React.useLayoutEffect(()=>{baseline.current=screen();},[revision]);
+  function maySwitch(request){
+    if(request.version!==listingInbox.version) return false;
+    if(photosReading>0){
+      alert('写真を読み込み中です。終わってからもう一度押してください');
+      return false;
+    }
+    const state=JSON.stringify(screen());
+    const pending=photos.some(p=>p.uploading||p.error);
+    const token=state+JSON.stringify(photos.map(p=>[p.id,p.uploading,p.error]));
+    if((pending||state!==JSON.stringify(baseline.current))&&token!==request.accepted){
+      if(!confirm('入力中の内容が失われます。続けますか？')) return false;
+      request.accepted=token;
+    }
+    return true;
+  }
+  const freeWatch=d=>d.category==='watch'&&!d.draftCreatedAt&&d.stockItemId==null;
+  const draftNumber=d=>normalizeRevoId(d.revoId??'');
+  function closeMenu(){
+    setLinkMenu(null);
+    setShowDraftModal(false);
+    setDraftSearch('');
+  }
+  function receiveStock(version,id){
+    const item=stockItems().find(i=>String(i.id)===id);
+    if(!item) return alert('商品が見つかりません');
+    if(item.category!=='watch') return alert('腕時計ではありません');
+    if(item.isJunk) return alert('損切りの商品です');
+    if(item.bundleGroupId) return alert('まとめ売りの商品です');
+    if(!['stored','unlisted'].includes(item.status)) return alert('自宅保管・未出品の商品ではありません');
+    if(stockItemId===item.id){
+      if(linkMenu) closeMenu();
+      if(!normalizeRevoId(revoId)&&numberOf(item)) patchCurrent(item);
+      else if(draftCreatedAt) alert('作成済みです');
+      return;
+    }
+    const request={item,version};
+    if(!maySwitch(request)) return;
+    closeMenu();
+    setCandidateIds(null);
+    const rows=readDrafts(),free=rows.filter(freeWatch);
+    const linked=rows.filter(d=>d.stockItemId===item.id);
+    const numbered=free.filter(d=>numberOf(item)&&draftNumber(d)===numberOf(item));
+    const exact=linked.length?linked:numbered;
+    if(exact.length===1) return chooseStock(request,exact[0]);
+    const similar=rows.filter(d=>d.category==='watch'&&!d.draftCreatedAt&&(
+      (item.splitFromId!=null&&item.splitFromId===d.stockItemId)||
+      (freeWatch(d)&&sameNo(d.galleryPick?.no,item.galleryNo))));
+    if(!exact.length&&!similar.length&&!free.length) return chooseStock(request,null);
+    setLinkMenu({request,rows:exact.length?exact:similar,free,exact:!!exact.length});
+    setShowDraftModal(true);
+  }
+  async function chooseStock(request,chosen){
+    const {item}=request;
+    closeMenu();
+    const current=chosen&&chosen.id===currentDraftId;
+    const fill=!chosen||(!current&&canFill(chosen));
+    const previous=current?galleryPick?.no:chosen?.galleryPick?.no;
+    const result=fill||hasNo(previous)?await resolveCard(item,previous,fill):{};
+    // Serialize the final read and write across listing tabs.
+    const finish=()=>live.current.finishStock(request,chosen,result);
+    if(navigator.locks) await navigator.locks.request('listing_drafts',finish);
+    else finish();
+  }
+  function finishStock(request,chosen,result){
+    if(!maySwitch(request)) return;
+    const {item}=request,rows=readDrafts();
+    const existing=rows.filter(d=>d.stockItemId===item.id);
+    const old=chosen&&rows.find(d=>d.id===chosen.id);
+    if(old?.stockItemId!=null&&old.stockItemId!==item.id&&old.stockItemId!==chosen.stockItemId){
+      return alert('この下書きは別の商品につながっています');
+    }
+    if(existing.length&&old?.stockItemId!==item.id){
+      // Release the write lock before resolving the winning draft.
+      if(existing.length===1) void chooseStock(request,existing[0]);
+      else {
+        setLinkMenu({request,rows:existing,free:[],exact:true});
+        setShowDraftModal(true);
+      }
+      return;
+    }
+    if(chosen&&(!old||(old.stockItemId!==item.id&&old.stockItemId!==chosen.stockItemId)||(!chosen.draftCreatedAt&&old.draftCreatedAt))){
+      return alert('下書きが削除または変更されました。もう一度選んでください');
+    }
+    const messages=result.messages||[];
+    if(old&&old.id===currentDraftId){
+      patchCurrent(item);
+      notifyListing(messages);
+      return;
+    }
+    const cond=bidState(item),choice=appearance(cond),number=numberOf(item);
+    const draft=old?{...old}:{
+      id:Date.now(),label:String(item.productName??'').slice(0,40),photos:[],category:'watch',
+      cond,wCaseChoice:choice,wBeltChoice:choice,appChoice:choice,revoId:number
+    };
+    draft.stockItemId=item.id;
+    if(!draftNumber(draft)&&number) draft.revoId=number;
+    if(!old&&cond) messages.push('入札のときの見立てです。実物で確かめてください');
+    if(!old&&number&&rows.some(d=>d.draftCreatedAt&&[draftNumber(d),draftNumber(d.draftReady||{})].includes(number)))
+      messages.push('同じ番号の作成済みの下書きがあります');
+    if(draft.draftCreatedAt) messages.push('作成済みです');
+    const mode=old?'existing':'new';
+    const fill=canFill(draft);
+    if(fill&&result.card){
+      const card=cardValues(result.card,'',draft.cond??'Near MINT',new Date().toISOString(),cond,mode);
+      Object.assign(draft,card.values,{label:cardLabel(card.values,draft.label),draftReady:null});
+      messages.push(...card.messages,result.notice);
+    }
+    if(!old||old.stockItemId!==item.id||old.revoId!==draft.revoId||(fill&&result.card)){
+      draft.savedAt=stamp(old);
+      if(!saveOne(draft,rows)) return;
+    }
+    applyDraft(draft);
+    setCurrentDraftId(draft.id);
+    if(fill&&result.start) setPickerStart({...result.start,item,mode});
+    notifyListing(messages);
+  }
+  async function useSheetCard(){
+    const result=await resolveCard(linkedItem);
+    const now=live.current;
+    if(now.stockItemId!==stockItemId||now.currentDraftId!==currentDraftId) return;
+    notifyListing(result.messages||[]);
+    const origin={item:linkedItem,mode:'button',notice:result.notice};
+    if(result.card) now.applyGalleryCard(result.card,'',origin);
+    if(result.start){
+      setPickerStart({...origin,...result.start});
+      setPickerKey(n=>n+1);
+    }
+  }
+  React.useLayoutEffect(()=>{
+    live.current={receiveStock,finishStock,applyGalleryCard,stockItemId,currentDraftId};
+  });
+  useEffect(()=>{
+    let timer;
+    listingInbox.dispatch=()=>{
+      clearTimeout(timer);
+      timer=setTimeout(()=>live.current.receiveStock(listingInbox.version,listingInbox.id),30);
+    };
+    if(listingInbox.version) listingInbox.dispatch();
+    const refresh=e=>{if(e.key==='ebay_v2_items') refreshStock();};
+    window.addEventListener('storage',refresh);
+    return ()=>{ clearTimeout(timer); delete listingInbox.dispatch; window.removeEventListener('storage',refresh); };
+  },[]);
+
+  const filteredDrafts=(linkMenu?.rows??draftList).filter(d=>{
     const q=draftSearch.trim().toLowerCase();
     if(!q) return true;
-    return [d.brand,d.model,d.label,d.wRefNumber].some(v=>String(v || '').toLowerCase().includes(q));
+    const no=q.match(/^no\.?\s*(\d+)$/);
+    if(no) return sameNo(no[1],d.galleryPick?.no);
+    return [d.brand,d.model,d.label,d.wRefNumber,d.revoId,d.galleryPick?.no].some(v=>String(v || '').toLowerCase().includes(q));
   });
 
   return (
@@ -2977,8 +3305,9 @@ Style: choose from the allowed values only. Never use words from the model name.
               <p>Exc+5 でもほぼ無傷なら、eBay で Excellent に直す<br/>Brand など必須の項目が空の品は、eBay で入れる</p>
               <table className="candidate-table">
                 <thead><tr>{['選択','写真','タイトル／管理番号','状態 → CSV／Seller Hub 一括編集','枚数','価格','US DDP／受ける線／想定利益','準備完了日時','操作'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-                <tbody>{candidates.map(({id,draftReady:s,costManual})=>{
-                  const {cost}=watchCost(s.revoId,costManual);
+                <tbody>{candidates.map(d=>{
+                  const {id,draftReady:s}=d;
+                  const {cost,mismatch}=candidateCost(d);
                   const info=offerInfo(s.listPriceUsd,cost);
                   const c=watchCondition(s.cond);
                   return <tr key={id}>
@@ -2987,7 +3316,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                       setCsvMessage('');
                     }}/></td>
                     <td><img width="56" height="56" style={{objectFit:'cover'}} src={s.photos[0]} alt=""/></td>
-                    <td>{s.title}<br/><b>{s.revoId}</b></td>
+                    <td>{s.title}<br/><b>{s.revoId}</b>{mismatch&&<div style={{color:'var(--red)'}}>{mismatch}</div>}</td>
                     <td>{s.cond} → {c.csv || '空'}<br/>{c.edit}</td>
                     <td>{s.photos.length}</td><td>{s.listPriceUsd?'$'+s.listPriceUsd:'—'}</td>
                     <td>{info?<div style={{whiteSpace:'nowrap'}}>US DDP ${info.ddp}{cost!=null&&<>
@@ -3028,9 +3357,17 @@ Style: choose from the allowed values only. Never use words from the model name.
                 placeholder="検索"
                 autoFocus
               />
-              <button className="btn bsec bsm" onClick={()=>setShowDraftModal(false)}>閉じる</button>
+              <button className="btn bsec bsm" onClick={closeMenu}>閉じる</button>
             </div>
             <div className="draft-list">
+              {linkMenu&&!linkMenu.exact&&<>
+                <p>{linkMenu.rows.length?'前に作った下書きがあります。これですか？':'つながっていない下書きが'+linkMenu.free.length+'件あります'}</p>
+                {linkMenu.free.some(d=>!linkMenu.rows.includes(d))&&<button className="btn bblu" onClick={()=>{
+                  setDraftSearch('');
+                  setLinkMenu({...linkMenu,rows:linkMenu.free,exact:true});
+                }}>一覧から選ぶ</button>}
+                <button className="btn bprim" onClick={()=>chooseStock(linkMenu.request,null)}>新しく作る</button>
+              </>}
               {filteredDrafts.length ? filteredDrafts.map(d=>(
                 <div key={d.id} className="draft-row">
                   {d.photos && d.photos[0] && (
@@ -3038,19 +3375,21 @@ Style: choose from the allowed values only. Never use words from the model name.
                   )}
                   <div className="draft-meta">
                     <div className="draft-label">{d.label || '（未入力）'}</div>
+                    <div>{d.revoId||'番号なし'} {hasNo(d.galleryPick?.no)&&'No.'+d.galleryPick.no}</div>
+                    {linkMenu&&draftNumber(d)&&numberOf(linkMenu.request.item)&&draftNumber(d)!==numberOf(linkMenu.request.item)&&<b style={{color:'var(--red)'}}>番号が違います</b>}
                     <div className="draft-date">{d.savedAt || ''}</div>
                   </div>
                   <div className="draft-actions">
-                    <button className="btn bblu bsm" onClick={()=>handleSelectDraft(d)}>選択</button>
-                    <button className="btn bsec bsm" onClick={()=>handleDeleteDraft(d.id)}>削除</button>
+                    <button className="btn bblu bsm" onClick={()=>linkMenu?chooseStock(linkMenu.request,d):handleSelectDraft(d)}>選択</button>
+                    {!linkMenu&&<button className="btn bsec bsm" onClick={()=>handleDeleteDraft(d.id)}>削除</button>}
                   </div>
                 </div>
               )) : (
-                <div className="empty"><h3>保存データがありません</h3></div>
+                (!linkMenu||linkMenu.rows.length>0)&&<div className="empty"><h3>保存データがありません</h3></div>
               )}
             </div>
             <div className="draft-foot">
-              <button className="btn bsec bsm" onClick={handleDeleteAllDrafts}>全件削除</button>
+              {!linkMenu&&<button className="btn bsec bsm" onClick={handleDeleteAllDrafts}>全件削除</button>}
               <span style={{fontSize:11,color:'var(--mut)',alignSelf:'center'}}>{filteredDrafts.length} 件</span>
             </div>
           </div>
@@ -3093,7 +3432,9 @@ Style: choose from the allowed values only. Never use words from the model name.
           <button className="hbtn" onClick={handleClear} title="クリア">C</button>
           <button className="hbtn" onClick={openDraftModal} title="検索">⌕</button>
           <button className="hbtn" style={{width:'auto',padding:'0 7px'}} onClick={()=>{
-            setCandidateIds(candidates.map(d=>d.id));
+            const fresh=readDrafts();
+            setDraftList(fresh);
+            setCandidateIds(fresh.filter(d=>d.category==='watch'&&d.draftReady&&!d.draftCreatedAt).map(d=>d.id));
             setCsvMessage('');
           }}>下書き候補（{candidates.length}）</button>
           <button className="hbtn" onClick={()=>setApiKeyModalOpen(true)} title="APIキー設定">⚙</button>
@@ -3142,8 +3483,15 @@ Style: choose from the allowed values only. Never use words from the model name.
             <div className="sttl">コンディション</div>
             <div className="cwrap">
               {CONDITIONS.map(c=><div key={c} className={`cbtn ${cond===c?'on':''}`} onClick={()=>{
-                setCond(c);
-                if(isWatch&&priceRec&&!priceChoice&&!priceEdited&&priceSide(c)!==priceSide(cond)){
+                if(c!==cond){
+                  const choice=appearance(c);
+                  setCond(c);
+                  setAppChoice(choice);
+                  setWCaseChoice(choice);
+                  setWBeltChoice(choice);
+                  if(isWatch&&(ebayTitle||titleCandidates.length||finalTitleInput)) alert('状態を変えたので、タイトルを組み立て直してください');
+                }
+                if(isWatch&&priceRec&&!priceChoice&&!priceEdited&&(!listPriceUsd||priceSide(c)!==priceSide(cond))){
                   setListPriceUsd(String(priceRec[priceSide(c)]?.recUsd??''));
                 }
               }}>{c}</div>)}
@@ -3372,17 +3720,22 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div className="input-label">先頭修飾語</div><div className="chklist">{WATCH_MODIFIERS.map(x=><div key={x.key} className={`chkbtn ${wModifier===x.key?'on':''}`} onClick={()=>setWModifier(x.key)}><span className="dot" />{x.label}</div>)}</div>
               {wModifier==='vintageYear'&&<input type="text" value={wModifierYear} onChange={e=>setWModifierYear(e.target.value)} placeholder="1970s" style={{marginTop:7}} />}
               <div className="input-label">Accessories（タイトル w/）</div><div className="chklist">{WATCH_ACCESSORIES.map(x=><div key={x} className={`chkbtn ${wAccessories.includes(x)?'on':''}`} onClick={()=>toggleWatchAccessory(x)}><span className="dot" />{x}</div>)}</div>
-              <GalleryPicker key={pickerKey} pick={galleryPick} color={galleryColor} onPick={applyGalleryCard}
+              <GalleryPicker start={pickerStart} key={pickerKey} pick={galleryPick} color={galleryColor} onPick={applyGalleryCard}
                 needsBuild={galleryPick && (titlePickAt!==galleryPick.picked_at || specBuiltPickAt!==galleryPick.picked_at || !finalTitleConfirmed)}
                 onRemove={()=>{setPriceRec(null);setPriceChoice(null);setGalleryPick(null);setGalleryColor('');}}/>
               <div className="input-label">Brand</div><input type="text" value={brand} onChange={e=>setBrand(e.target.value)} placeholder="RADO / SEIKO / Longines ..." />
               <div className="input-label">Line / SubModel</div><input type="text" value={model} onChange={e=>setModel(e.target.value)} placeholder="DiaStar" />
               <div className="input-label">Reference Number</div><input type="text" value={wRefNumber} onChange={e=>setWRefNumber(e.target.value)} />
+              {stockItemId!=null&&<div>
+                {hasNo(linkedItem?.galleryNo)&&<button className="btn bsm" onClick={useSheetCard}>利益計算シートの No. を使う</button>}
+                <button className="btn bsm" onClick={()=>{if(confirm('利益計算シートとのつながりを外しますか？')) patchCurrent(null,true);}}>利益計算シートとのつながりを外す</button>
+              </div>}
               <label className="input-label">管理番号（オークレボ）<input type="text" value={revoId} onChange={e=>setRevoId(e.target.value)} onBlur={()=>setRevoId(normalizeRevoId(revoId))}/></label>
               <label className="input-label">出品価格（ドル・任意）<input type="text" inputMode="decimal" value={listPriceUsd} onChange={e=>{setListPriceUsd(e.target.value);setPriceEdited(true);setPriceChoice(null);}}/></label>
               <div style={{display:'grid',gap:7,fontSize:12,lineHeight:1.5,margin:'8px 0'}}>
                 {stock.warn&&<div style={{color:'var(--mut)'}}>ebay-calc の管理番号が半角・空白なしになっていません（実費取込の照合に響きます）</div>}
-                {stock.manual?<label>原価（円・手入力）<input type="text" inputMode="numeric" value={costManual} onChange={e=>setCostManual(e.target.value)}/></label>
+                {stock.stored&&<div>原価は仮（送料などがまだ入っていないことがあります）</div>}
+                {stock.mismatch?<b>原価不明</b>:stock.manual?<label>原価（円・手入力）<input type="text" inputMode="numeric" value={costManual} onChange={e=>setCostManual(e.target.value)}/></label>
                   :<b>原価 {stock.cost.toLocaleString('ja-JP')}円（ebay-calc）</b>}
                 {priceRec&&<PriceButtons rec={priceRec} cond={cond} choice={priceChoice} edited={priceEdited} cost={stock.cost}
                   onChoose={(choice,usd)=>{setPriceChoice(choice);setPriceEdited(false);setListPriceUsd(String(usd));}}/>}
@@ -3459,6 +3812,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                 <button className="btn bprim" onClick={handleGenerate} disabled={genBusy}>🤖 HTML生成</button>
                 {isWatch&&<button className="btn bblu" disabled={!!readyReasons.length} onClick={handleReady}>作成準備完了</button>}
               </div>
+              {isWatch&&!wBeltFree&&!wBeltSizeCm&&<div>ベルトの長さがまだです</div>}
               {isWatch&&readyReasons.length>0&&<div style={{color:'var(--red)',fontSize:12,flexShrink:0}}>
                 {readyReasons.map(msg=><div key={msg}>{msg}</div>)}
               </div>}
