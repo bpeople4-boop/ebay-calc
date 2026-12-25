@@ -24,11 +24,11 @@
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     :root{
-      --bg:#0d1117;--surf:#161b24;--surf2:#1e2535;--bdr:#2a3348;
-      --txt:#e4e8f4;--mut:#6e7a9e;
-      --acc:#f5a623;--acc-lo:rgba(245,166,35,.12);
-      --blu:#4f8ef7;--blu-lo:rgba(79,142,247,.1);
-      --grn:#3fb950;--red:#f87171;
+      --bg:#ebedf5;--surf:#fff;--surf2:#eef0f6;--bdr:#bfc4dc;--line:var(--bdr);
+      --txt:#1b2140;--mut:#4a5272;--muted:var(--mut);
+      --acc:#3d42b0;--acc-lo:#e8e9fb;
+      --blu:var(--acc);--blu-lo:var(--acc-lo);
+      --grn:#1b7f4b;--red:#b91c1c;--danger:var(--red);
       --jp:'Noto Sans JP',sans-serif;
       --ui:'DM Sans',var(--jp),sans-serif;
       --mono:'DM Mono',monospace;
@@ -41,18 +41,15 @@
     ::-webkit-scrollbar-thumb{background:var(--bdr);border-radius:3px}
 
     /* ── Form panel ── */
-    .fpanel{flex:1.1;min-width:380px;display:flex;flex-direction:column;border-right:1px solid var(--bdr)}
+    .fpanel{flex:1.1;min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--bdr)}
     .candidate-table{width:100%;min-width:850px;border-collapse:collapse;text-align:left}
     .candidate-table td,.candidate-table th{padding:7px;border-bottom:1px solid var(--bdr);overflow-wrap:anywhere}
     .candidate-table td:last-child{width:145px}
-    .fpanel-header{flex-wrap:wrap;padding:9px 18px;border-bottom:1px solid var(--bdr);background:var(--surf);display:flex;align-items:center;gap:10px;flex-shrink:0;min-height:40px}
-    .fhtxt{font-size:13px;font-weight:600;color:var(--acc);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .hbtn{width:30px;height:30px;border:1px solid var(--bdr);border-radius:6px;background:var(--surf2);color:var(--txt);cursor:pointer;font-size:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-    .hbtn:hover{border-color:var(--acc);color:var(--acc)}
     .fcontent{flex:1;overflow-y:auto;padding:16px}
 
     /* ── Right panel (output) ── */
-    .rpanel{flex:1;min-width:400px;display:flex;flex-direction:column;background:var(--bg);overflow:hidden}
+    .rpanel{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg);overflow:hidden}
     .rtabs{display:flex;border-bottom:1px solid var(--bdr);background:var(--surf);flex-shrink:0;padding:0 12px}
     .rtab{padding:10px 14px;font-size:13px;cursor:pointer;border-bottom:2px solid transparent;color:var(--mut);transition:all .15s;white-space:nowrap;user-select:none}
     .rtab:hover{color:var(--txt)}
@@ -61,9 +58,9 @@
 
     /* ── Form sections ── */
     .sec{background:var(--surf);border:1px solid var(--bdr);border-radius:9px;padding:14px;margin-bottom:12px}
-    .sttl{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--mut);margin-bottom:10px}
+    .sttl{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--mut);margin-bottom:10px}
 
-    label{font-size:11px;color:var(--mut);display:block;margin-bottom:4px;margin-top:10px}
+    label{font-size:14px;color:var(--mut);display:block;margin-bottom:4px;margin-top:10px}
     label:first-of-type{margin-top:0}
     input[type=text],textarea,select{width:100%;background:var(--bg);border:1px solid var(--bdr);border-radius:6px;color:var(--txt);font-family:var(--ui);font-size:13px;padding:6px 10px;outline:none;transition:border-color .15s}
     input[type=text]:focus,textarea:focus,select:focus{border-color:var(--acc)}
@@ -73,29 +70,27 @@
 
     /* type grid */
     .tgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
-    .tbtn{padding:7px 4px;border:1px solid var(--bdr);border-radius:6px;text-align:center;cursor:pointer;font-size:11px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none}
+    .tbtn{padding:7px 4px;border:1px solid var(--bdr);border-radius:6px;text-align:center;cursor:pointer;font-size:14px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none}
     .tbtn:hover{border-color:var(--acc)}
     .tbtn.on{border-color:var(--acc);background:var(--acc-lo);color:var(--acc);font-weight:700}
 
     /* condition */
     .cwrap{display:flex;flex-wrap:wrap;gap:4px}
-    .cbtn{padding:4px 10px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:12px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none;white-space:nowrap}
+    .cbtn{padding:4px 10px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:14px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none;white-space:nowrap}
     .cbtn:hover{border-color:var(--acc)}
     .cbtn.on{border-color:var(--acc);background:var(--acc-lo);color:var(--acc);font-weight:700}
 
     /* optics */
     .opbox{border:1px solid var(--bdr);border-radius:7px;padding:11px;margin-bottom:8px;background:var(--bg)}
-    .opbtl{font-size:11px;font-weight:700;color:var(--txt);margin-bottom:8px}
+    .opbtl{font-size:14px;font-weight:700;color:var(--txt);margin-bottom:8px}
     .overall-row{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--bdr)}
-    .ovbtn{padding:3px 9px;border:1px solid var(--bdr);border-radius:4px;font-size:11px;cursor:pointer;background:var(--surf);color:var(--mut);transition:all .1s;user-select:none;white-space:nowrap}
+    .ovbtn{padding:3px 9px;border:1px solid var(--bdr);border-radius:4px;font-size:14px;cursor:pointer;background:var(--surf);color:var(--mut);transition:all .1s;user-select:none;white-space:nowrap}
     .ovbtn.on{border-color:var(--acc);background:var(--acc-lo);color:var(--acc);font-weight:600}
     .oprow{display:flex;align-items:center;gap:7px;margin-bottom:6px}
-    .oplbl{width:90px;font-size:11px;color:var(--mut);flex-shrink:0}
+    .oplbl{width:90px;font-size:14px;color:var(--mut);flex-shrink:0}
     .tg{display:flex;gap:3px;flex-shrink:0}
-    .tgbtn{padding:3px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:11px;cursor:pointer;background:var(--surf);color:var(--mut);transition:all .1s;user-select:none}
-    .tgbtn.nn.on{border-color:var(--grn);background:rgba(63,185,80,.1);color:var(--grn)}
-    .tgbtn.pp.on{border-color:var(--red);background:rgba(248,113,113,.1);color:var(--red)}
-    .opni{flex:1;font-size:11px;padding:3px 7px;min-width:0}
+    .tgbtn{padding:3px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:14px;cursor:pointer;background:var(--surf);color:var(--mut);transition:all .1s;user-select:none}
+    .opni{flex:1;font-size:14px;padding:3px 7px;min-width:0}
     .extra-list{margin-top:8px;display:flex;flex-direction:column;gap:8px}
     .extra-card{border:1px solid var(--bdr);border-radius:7px;background:var(--bg);padding:8px}
     .extra-head{display:flex;align-items:center;gap:6px;margin-bottom:6px}
@@ -109,19 +104,19 @@
     .bi:hover{border-color:var(--blu)}
     .bi.on{border-color:var(--blu);background:var(--blu-lo)}
     .bi input{accent-color:var(--blu);width:12px;height:12px;pointer-events:none}
-    .bilbl{font-size:12px}
+    .bilbl{font-size:14px}
 
     /* buttons */
     .btn{padding:8px 14px;border-radius:6px;border:none;cursor:pointer;font-family:var(--ui);font-size:13px;font-weight:600;transition:all .15s;display:inline-flex;align-items:center;gap:5px}
-    .btn:disabled{opacity:.5;pointer-events:none}
-    .bprim{background:var(--acc);color:#000}.bprim:hover{background:#e69520}
+    .btn:disabled{pointer-events:none}
+
     .bsec{background:var(--surf2);color:var(--txt);border:1px solid var(--bdr)}.bsec:hover{border-color:var(--acc)}
-    .bblu{background:var(--blu);color:#fff}.bblu:hover{background:#3a7de0}
-    .bsm{padding:5px 10px;font-size:12px}
+
+    .bsm{padding:5px 10px;font-size:14px}
     .bfull{width:100%;justify-content:center}
 
     /* html output */
-    .hout{background:var(--bg);border:1px solid var(--bdr);border-radius:7px;padding:12px;font-family:var(--mono);font-size:10.5px;line-height:1.7;color:var(--mut);overflow:auto;white-space:pre-wrap;word-break:break-all;flex:1;min-height:200px}
+    .hout{background:var(--bg);border:1px solid var(--bdr);border-radius:7px;padding:12px;font-family:var(--mono);font-size:14px;line-height:1.7;color:var(--mut);overflow:auto;white-space:pre-wrap;word-break:break-all;flex:1;min-height:200px}
     .html-area{display:flex;flex-direction:column;gap:10px;padding-bottom:10px;min-height:0}
 
     /* photos */
@@ -131,61 +126,60 @@
     .pthumb{position:relative;border-radius:6px;overflow:hidden;aspect-ratio:1;background:var(--bg);border:1px solid var(--bdr)}
     .pthumb img{width:100%;height:100%;object-fit:cover;display:block}
     .pctrl{position:absolute;bottom:0;left:0;right:0;background:rgba(0,0,0,.78);padding:4px;display:flex;gap:3px;justify-content:center}
-    .pidx{position:absolute;top:4px;left:4px;background:rgba(0,0,0,.7);color:#fff;font-size:9px;padding:1px 4px;border-radius:3px;font-family:var(--mono)}
-    .done-badge{position:absolute;top:4px;right:4px;background:var(--grn);color:#000;font-size:9px;font-weight:700;padding:1px 4px;border-radius:3px}
+    .pidx{position:absolute;top:4px;left:4px;background:rgba(0,0,0,.7);color:#fff;font-size:14px;padding:1px 4px;border-radius:3px;font-family:var(--mono)}
+    .done-badge{position:absolute;top:4px;right:4px;background:var(--grn);color:white;font-size:14px;font-weight:700;padding:1px 4px;border-radius:3px}
 
     /* misc */
     .empty{text-align:center;padding:36px 16px;color:var(--mut)}
     .empty h3{color:var(--txt);font-size:13px;margin-bottom:5px}
     .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--bdr);border-top-color:var(--acc);border-radius:50%;animation:sp .6s linear infinite}
     @keyframes sp{to{transform:rotate(360deg)}}
-    .ok{color:var(--grn);font-size:12px}
-    .aapp{font-size:11px;color:var(--mut);padding:6px 9px;background:var(--bg);border-radius:5px;border:1px solid var(--bdr);margin-bottom:7px}
-    .rfbtn{background:none;border:1px solid var(--bdr);color:var(--mut);border-radius:5px;padding:3px 8px;cursor:pointer;font-size:11px;transition:all .12s}
+    .ok{color:var(--grn);font-size:14px}
+    .aapp{font-size:14px;color:var(--mut);padding:6px 9px;background:var(--bg);border-radius:5px;border:1px solid var(--bdr);margin-bottom:7px}
+    .rfbtn{background:none;border:1px solid var(--bdr);color:var(--mut);border-radius:5px;padding:3px 8px;cursor:pointer;font-size:14px;transition:all .12s}
     .rfbtn:hover{border-color:var(--acc);color:var(--acc)}
     .frow{display:flex;gap:5px;margin-bottom:8px}
-    .fopt{padding:5px 11px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:12px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none}
+    .fopt{padding:5px 11px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:14px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none}
     .fopt.on{border-color:var(--acc);background:var(--acc-lo);color:var(--acc);font-weight:600}
     .fcol{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
     .wsub{border:1px solid var(--bdr);border-left:3px solid var(--acc);border-radius:8px;background:var(--bg);padding:11px 12px;margin-bottom:10px}
-    .wsub-ttl{font-size:11px;font-weight:700;color:var(--acc);letter-spacing:.06em;margin-bottom:8px}
-    .wsub-off{font-size:10.5px;color:var(--mut);margin-bottom:8px}
+    .wsub-ttl{font-size:14px;font-weight:700;color:var(--acc);letter-spacing:.06em;margin-bottom:8px}
+    .wsub-off{font-size:14px;color:var(--mut);margin-bottom:8px}
     .fopt2{padding:7px 11px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;transition:all .12s;background:var(--surf);user-select:none;line-height:1.5}
     .fopt2.on{border-color:var(--acc);background:var(--acc-lo)}
-    .fopt2 .en{display:block;font-size:12px;color:var(--mut)}
+    .fopt2 .en{display:block;font-size:14px;color:var(--mut)}
     .fopt2.on .en{color:var(--acc);font-weight:600}
-    .fopt2 .jp{display:block;font-size:10.5px;color:var(--mut);margin-top:2px}
+    .fopt2 .jp{display:block;font-size:14px;color:var(--mut);margin-top:2px}
     .chklist{display:flex;flex-wrap:wrap;gap:5px}
-    .chkbtn{padding:4px 10px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:12px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none;display:flex;align-items:center;gap:5px}
+    .chkbtn{padding:4px 10px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:14px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none;display:flex;align-items:center;gap:5px}
     .chkbtn:hover{border-color:var(--blu)}
     .chkbtn.on{border-color:var(--blu);background:var(--blu-lo);color:var(--blu);font-weight:600}
     .chkbtn .dot{width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor;flex-shrink:0}
     .chkbtn.on .dot{background:var(--blu)}
-    .input-label{font-size:11px;color:var(--mut);margin-bottom:5px;margin-top:9px}
+    .input-label{font-size:14px;color:var(--mut);margin-bottom:5px;margin-top:9px}
     .sn-wrap{display:flex;flex-direction:column;gap:6px}
     .sn-toggle-row{display:flex;gap:5px}
-    .sntgl{padding:4px 10px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:12px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none}
+    .sntgl{padding:4px 10px;border:1px solid var(--bdr);border-radius:5px;cursor:pointer;font-size:14px;color:var(--mut);transition:all .12s;background:var(--bg);user-select:none}
     .sntgl:hover{border-color:var(--blu)}
     .sntgl.on{border-color:var(--blu);background:var(--blu-lo);color:var(--blu);font-weight:600}
     .sn-input-row{display:flex;gap:6px;align-items:center;padding-top:4px}
-    .sn-input-row .prefix{font-size:12px;color:var(--acc);font-weight:700;font-family:var(--mono);white-space:nowrap}
+    .sn-input-row .prefix{font-size:14px;color:var(--acc);font-weight:700;font-family:var(--mono);white-space:nowrap}
     .title-cands{display:flex;flex-direction:column;gap:8px;margin-bottom:10px;flex-shrink:0}
     .cand{background:var(--surf);border:1px solid var(--bdr);border-radius:7px;padding:10px;transition:all .15s}
     .cand:hover{border-color:var(--acc);background:var(--surf2)}
-    .cand-num{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--mut);margin-bottom:6px;display:flex;align-items:center;gap:6px}
-    .cand-title{font-size:12px;font-weight:600;color:var(--txt);line-height:1.5;font-family:var(--mono);word-break:break-all}
+    .cand-num{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--mut);margin-bottom:6px;display:flex;align-items:center;gap:6px}
+    .cand-title{font-size:14px;font-weight:600;color:var(--txt);line-height:1.5;font-family:var(--mono);word-break:break-all}
     .cand-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
-    .cand-chars{font-size:11px;font-family:var(--mono);color:var(--grn)}
+    .cand-chars{font-size:14px;font-family:var(--mono);color:var(--grn)}
     .cand-chars.over{color:var(--red)}
     .final-title-box{display:flex;gap:8px;align-items:center;margin-top:2px}
     .final-title-box input{flex:1;min-width:0}
     .spec-input-wrap{position:relative}
     .spec-input-wrap input{padding-right:34px}
-    .spec-copy-btn{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:24px;height:24px;border:1px solid var(--bdr);border-radius:5px;background:var(--surf2);color:var(--mut);font-size:11px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
+    .spec-copy-btn{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:24px;height:24px;border:1px solid var(--bdr);border-radius:5px;background:var(--surf2);color:var(--mut);font-size:14px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
     .spec-copy-btn:hover{border-color:var(--blu);color:var(--blu)}
-    .spec-copy-btn.done{border-color:var(--grn);color:var(--grn);background:rgba(63,185,80,.1)}
     .title-copy-status{width:34px;min-width:34px;padding-left:0!important;padding-right:0!important}
-    .note{font-size:11px;color:var(--mut);margin-top:6px;text-align:center}
+    .note{font-size:14px;color:var(--mut);margin-top:6px;text-align:center}
     .toast{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:1100;background:var(--grn);color:#fff;padding:9px 18px;border-radius:7px;font-weight:700;box-shadow:0 10px 30px rgba(0,0,0,.35)}
     .draft-overlay{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.68);display:flex;align-items:flex-start;justify-content:center;padding:48px 16px}
     .draft-modal{width:min(680px,100%);max-height:calc(100vh - 96px);background:var(--surf);border:1px solid var(--bdr);border-radius:8px;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.45)}
@@ -195,9 +189,108 @@
     .draft-row{border:1px solid var(--bdr);border-radius:7px;background:var(--bg);padding:10px;display:flex;align-items:center;gap:10px}
     .draft-meta{flex:1;min-width:0}
     .draft-label{font-weight:700;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .draft-date{font-size:11px;color:var(--mut);margin-top:3px}
+    .draft-date{font-size:14px;color:var(--mut);margin-top:3px}
     .draft-actions{display:flex;gap:6px;flex-shrink:0}
     .draft-foot{padding:14px;border-top:1px solid var(--bdr);display:flex;justify-content:space-between;gap:8px}
+    .app .oprow{flex-wrap:wrap}
+    .app .oprow .opni{flex:1 1 130px}
+    .app .spec-copy-btn.done,.app .tgbtn.on{background:var(--acc-lo);color:var(--acc);border-color:var(--acc)}
+    .app .draft-row{flex-shrink:0}
+    .app .draft-label{overflow:visible}
+    .app header :focus-visible{outline-color:white!important}
+    .app button:disabled:hover{background:#eef0f6}
+    .app .fopt2 .en{font-size:14px;font-weight:400}
+    .app .input-label{font-size:15px;font-weight:600}
+    .app .btn[aria-pressed] span{font-size:14px}
+    .app .step-body .selection button{flex-shrink:0}
+    .app .step-body .selection{margin-bottom:8px}
+    .app .rcontent .btn{margin-block:3px}
+    .app .rcontent input[type=checkbox]{width:20px;height:20px}
+    .app .opbtl{min-height:44px;display:flex;align-items:center;font-size:16px}
+    .app .rtab{font-size:16px;flex:1;border:0;border-bottom:3px solid transparent;border-radius:0}
+    .app .rtab.on{border-color:var(--acc)}
+    .app .chips button,.app .link{font-size:15px}
+    .app .rcontent .note{text-align:left}
+    [hidden]{display:none!important}
+    .app{width:100%;display:flex;flex-direction:column;font-size:15px;line-height:1.55;overflow-wrap:anywhere}
+    .app *{min-width:0;scroll-margin:12px}
+    .app input[type=checkbox]{accent-color:var(--acc)}
+    .workspace{display:flex;flex:1;min-height:0}
+    header,.chips,.figures,.identity,.selection,.action{display:flex;align-items:center;gap:10px}
+    header{padding:6px 16px;background:var(--txt);color:white;flex-wrap:wrap;gap:6px}
+    header .tbtn{transition:none}
+    header strong{font-size:19px;margin-right:auto}
+    button,.app .btn,.app .hbtn{border:1px solid var(--txt);background:white;color:var(--txt);border-radius:7px;font:600 15px var(--ui);min-height:44px;padding:6px 10px;cursor:pointer;width:auto;height:auto;white-space:normal}
+    .app .hbtn,header .tbtn{color:white;background:transparent;border-color:var(--bdr)}
+    .app button:hover:not(:disabled){box-shadow:inset 0 0 0 2px var(--acc)}
+    .app .on,.app button[aria-pressed=true]{color:var(--acc);background:var(--acc-lo);border-color:var(--acc);font-weight:700}
+    .app :focus-visible{outline:3px solid #1561bd!important;outline-offset:2px}
+    .app button:disabled{background:#eef0f6;color:#6a7190;border-color:#c9cde0;opacity:1}
+    .app :is(input:not([type=checkbox]),select,textarea,.tbtn,.cbtn,.chkbtn,.fopt,.fopt2,.bi,.ovbtn,.tgbtn,.sntgl,.rfbtn){font-size:15px;min-height:44px;align-content:center;white-space:normal}
+    .app input:not([type=checkbox]),.app textarea,.app select{background:white;font-size:16px;max-width:100%}
+    .app ::placeholder{color:var(--mut);opacity:1}
+    .app :is(.spec-copy-btn,.xbtn,.pctrl button,td button){min-height:32px;min-width:32px;padding:3px}
+    .app .spec-input-wrap input{padding-right:44px}
+    .app .bfull{width:100%}
+    .app .sttl,.app .wsub-ttl,.heading strong,.btn strong{font-size:19px;color:var(--txt);letter-spacing:0}
+    .app .jp,.app .bilbl{font-size:15px;font-weight:700;color:inherit}
+    .app .en,small{font-size:14px;font-weight:400}
+    .overview{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 16px;background:white;border-bottom:1px solid var(--bdr);padding:10px 18px}
+    .identity{max-width:23vw;grid-column:1}
+    .identity img{width:52px;height:52px;border-radius:8px;object-fit:cover;flex:none}
+    .figures{justify-content:space-evenly;color:var(--mut);font-size:14px}
+    .figures b{display:block;color:var(--txt);font-size:17px}
+    .chips{grid-column:2/-1;flex-wrap:wrap;gap:6px;color:var(--mut);font-size:14px}
+    .chips button{border-radius:22px}
+    .action{justify-content:flex-end;max-width:30vw}
+    .action button:not(.link){font-size:17px;min-height:50px;padding-inline:18px}
+    .next{background:#c2410c;color:white;border:none}
+    .ready,.complete{background:var(--grn);color:white;border:none}
+    .again{color:var(--grn);border:2px solid}
+    .link{color:var(--acc);text-decoration:underline;text-underline-offset:4px;border:none;font-size:14px;padding-inline:2px}
+    .step{background:white;border:1px solid var(--bdr);border-radius:12px;overflow:clip;margin-bottom:12px}
+    .heading{display:grid;width:100%;grid-template-columns:32px auto 1fr auto;align-items:center;gap:10px;border:none;text-align:left;padding:14px}
+    .heading[aria-expanded=true]{background:var(--acc-lo);border-radius:0}
+    .heading span,.heading small{color:var(--mut);font-size:14px}
+    .number,.complete{display:grid;place-items:center;border-radius:50%;height:32px}
+    .number{background:var(--txt);color:white}
+    .step-body{padding:16px}
+    .step-body>.sec{padding:12px 0;border:none;margin:0}
+    .picker{display:grid;gap:8px}
+    .selection{justify-content:space-between}
+    .warning{color:var(--red);font-weight:600;margin-bottom:6px}
+    .fold{border-top:1px solid var(--bdr);margin-top:12px}
+    .app .toast{position:static;transform:none;align-self:center;padding:4px 12px}
+    .checked button,.checked button *{color:var(--mut)!important;background:white!important}
+    .step .pgrid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+    .step .pthumb>div[style]{background:white;max-width:75%;padding:4px;border-radius:4px}
+    .draft-row,.draft-head,.draft-foot,.draft-actions,.html-area>div{flex-wrap:wrap}
+    .draft-label{white-space:normal}
+    .app .candidate-table{min-width:850px}
+    @media(max-width:899px){
+      .workspace{display:block;overflow:auto}
+      .app .fcontent,.app .rcontent,.app .rpanel{overflow:visible;flex:none}
+      .fcontent,.rcontent{padding:8px}
+      .overview{grid-template-columns:1fr auto;gap:4px;padding:6px 10px}
+      .identity{display:none}
+      .figures,.chips{grid-column:1/-1;justify-content:space-between}
+      .figures,.figures b{font-size:13px;display:flex;gap:3px}
+      .figures>span{display:flex;gap:2px;white-space:nowrap}
+      .figures{overflow-x:auto}
+      .figures>span{flex:none}
+      .figures b{display:inline}
+      .figures .long-label{display:none}
+      .chips{overflow-x:auto;flex-wrap:nowrap;justify-content:flex-start}
+      .chips>*{flex:none}
+      .action{justify-content:flex-start;max-width:none}
+      .action button:not(.link){font-size:15px;min-height:44px;padding-inline:8px}
+      header{padding:4px 6px;gap:3px;justify-content:space-between}
+      header strong{font-size:16px;margin:0}
+      header .tbtn,.app .hbtn{padding:4px!important;font-size:14px}
+      .heading{gap:6px;padding:10px;grid-template-columns:32px 1fr auto}
+      .heading span{grid-row:2;grid-column:2/-1}
+      .step-body{padding:10px}
+    }
   </style>
 </head>
 <body>
@@ -1128,7 +1221,7 @@ function OpBox({title,op,setOp,showBalsam,isOpen=true,onToggle}) {
   const set=(f,v)=>setOp(p=>({...p,[f]:v}));
   return (
     <div className="opbox">
-      <div className="opbtl" onClick={onToggle} style={{cursor:onToggle?'pointer':'default'}}>— {title} {isOpen?'▼':'▶'}</div>
+      <div className="opbtl" role="button" tabIndex={0} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();onToggle?.();}}} onClick={onToggle} style={{cursor:onToggle?'pointer':'default'}}>— {title} {isOpen?'▼':'▶'}</div>
       {isOpen&&(
         <>
       <div className="overall-row">
@@ -1160,7 +1253,6 @@ function OpBox({title,op,setOp,showBalsam,isOpen=true,onToggle}) {
               placeholder={op[k]==='present'?'日本語で状態を入力、またはChatGPTに相談':''}
               value={op[k+'Note']||''}
               disabled={op[k]==='none'}
-              style={{opacity:op[k]==='present'?1:0.3}}
               onChange={e=>set(k+'Note',e.target.value)}
             />
           </div>
@@ -1182,7 +1274,7 @@ function ExtraEditor({extras,onAdd,onUpdate,onRemove,onChat,presets,onAddPreset}
           {presets.map((p,i)=>{
             const used = extras.some(x=>x.presetLabel===p.label);
             return (
-              <div key={i} className={`tbtn ${used?'on':''}`} style={{fontSize:11,padding:'5px 8px',opacity:used?0.5:1,cursor:used?'default':'pointer'}} onClick={()=>{
+              <div key={i} className={`tbtn ${used?'on':''}`} style={{fontSize:14,padding:'5px 8px',cursor:used?'default':'pointer'}} onClick={()=>{
                 if(used) return;
                 if(p.needsPosition){ setPosPreset(p); return; }
                 onAddPreset({label:p.label, jp:p.jp, en:p.en});
@@ -1193,14 +1285,14 @@ function ExtraEditor({extras,onAdd,onUpdate,onRemove,onChat,presets,onAddPreset}
       )}
       {posPreset && (
         <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:4,marginBottom:6,padding:6,border:'1px solid var(--bdr)',borderRadius:6}}>
-          <span style={{fontSize:11,color:'var(--mut)',marginRight:4}}>何時の位置？</span>
+          <span style={{fontSize:14,color:'var(--mut)',marginRight:4}}>何時の位置？</span>
           {Array.from({length:12},(_,i)=>i+1).map(n=>(
-            <div key={n} className="tbtn" style={{fontSize:11,padding:'4px 8px'}} onClick={()=>{
+            <div key={n} className="tbtn" style={{fontSize:14,padding:'4px 8px'}} onClick={()=>{
               onAddPreset({label:posPreset.label, jp:posPreset.jp.replace('{POS}',n), en:posPreset.en.replace('{POS}',n)});
               setPosPreset(null);
             }}>{n}</div>
           ))}
-          <button className="xbtn" onClick={()=>setPosPreset(null)}>✕</button>
+          <button className="xbtn" title="位置選択を閉じる" onClick={()=>setPosPreset(null)}>✕</button>
         </div>
       )}
       <button className="btn bsec bsm" onClick={onAdd} disabled={extras.length>=5}>＋ 詳細を追加</button>
@@ -1212,7 +1304,7 @@ function ExtraEditor({extras,onAdd,onUpdate,onRemove,onChat,presets,onAddPreset}
               onChange={e=>onUpdate(x.id,'jp',e.target.value)}
               placeholder="日本語で状態を入力、またはChatGPTに相談"
             />
-            <button className="xbtn" onClick={()=>onRemove(x.id)}>✕</button>
+            <button className="xbtn" title="削除" onClick={()=>onRemove(x.id)}>✕</button>
           </div>
           <input
             type="text"
@@ -1237,7 +1329,7 @@ function ReadEditor({extras,refs,onAdd,onUpdate,onRemove,onChat,getWarning}) {
                     <div key={x.id} className="extra-card">
                       <div className="extra-head">
                         <textarea value={x.jp} onChange={e=>onUpdate(x.id,'jp',e.target.value)} placeholder="日本語で状態を入力、またはChatGPTに相談" />
-                        <button className="xbtn" onClick={()=>onRemove(x.id)}>✕</button>
+                        <button className="xbtn" title="削除" onClick={()=>onRemove(x.id)}>✕</button>
                       </div>
                       <input type="text" value={x.en} onChange={e=>onUpdate(x.id,'en',e.target.value)} placeholder="ChatGPTの英文をここに貼り付け" />
                       <div className="input-label">どこの話か</div>
@@ -1246,12 +1338,12 @@ function ReadEditor({extras,refs,onAdd,onUpdate,onRemove,onChat,getWarning}) {
                           <div key={ref} className={`chkbtn ${(x.ref || 'なし')===ref?'on':''}`} onClick={()=>onUpdate(x.id,'ref',ref)}><span className="dot" />{ref}</div>
                         ))}
                       </div>
-                      {getWarning(x.ref) && <div style={{color:'var(--acc)',fontSize:11}}>{getWarning(x.ref)}</div>}
+                      {getWarning(x.ref) && <div style={{color:'var(--acc)',fontSize:14}}>{getWarning(x.ref)}</div>}
                     </div>
                   ))}
                   <button className="btn bblu bsm" onClick={onChat}>ChatGPTで相談</button>
                 </div>
-                {!extras.some(x=>x.en.trim()) && <div style={{color:'#C62828'}}>READの中身が未入力です（説明文に枠が出ません）</div>}
+                {!extras.some(x=>x.en.trim()) && <div style={{color:'var(--red)'}}>READの中身が未入力です（説明文に枠が出ません）</div>}
               </div>
   );
 }
@@ -1485,7 +1577,7 @@ function offerInfo(value,cost){
 
 function Profit({usd,cost}){
   const {profit,rate}=watchProfit(usd,cost);
-  return <span style={{color:profit<0?'#dc2626':undefined}}>
+  return <span style={{color:profit<0?'#b91c1c':undefined}}>
     {profit<0?'▼ −':'+'}{Math.abs(profit).toLocaleString('ja-JP')}円（{rate}）
   </span>;
 }
@@ -1504,9 +1596,9 @@ function PriceButtons({rec,cond,choice,edited,cost,onChoose}){
             const active=choice?choice.side===side&&choice.tier===tier:!edited&&side===current&&tier==='strong';
             const usd=r.tiers[tier];
             return <button key={tier} aria-pressed={active} className="btn"
-              style={{display:'block',whiteSpace:'normal',height:'auto',padding:'7px 2px',fontSize:12,outline:active?'2px solid #3983eb':'none'}}
+              style={{display:'block',whiteSpace:'normal',height:'auto',padding:'7px 2px',fontSize:15,outline:active?'2px solid #3d42b0':'none'}}
               onClick={()=>onChoose({side,tier},usd)}>
-              <b>{label} ${usd}</b>
+              <b>{label}<br/><strong>${usd}</strong></b>
               {cost!=null&&<div><Profit usd={usd} cost={cost}/></div>}
               <small>{r.tierFlags[tier].join('・')}</small>
             </button>;
@@ -1523,7 +1615,7 @@ function OfferDetails({info,cost}){
     <b>配送ポリシー US DDP ${ddp}</b>
     {cost!=null&&<>
       <div>P10（そのまま受けてよい線） ${p10}</div>
-      {list<p10&&<b style={{color:'#dc2626'}}>この値段では利益10％に届かない</b>}
+      {list<p10&&<b style={{color:'#b91c1c'}}>この値段では利益10％に届かない</b>}
       {floor>=list&&<b>オファーは受けられない（Best Offer を付けない）</b>}
       <div>想定利益</div>
       {(floor>=list ? [['出品価格',list]] : [['出品価格',list],['真ん中',middle],['受ける線',floor]]).map(([label,usd])=>
@@ -1599,7 +1691,7 @@ function cardValues({brand_id,line_name,model,kind,survey},selected,condition,pi
     wSlotDial:colors.dialTitle?colors.dialTitle+' Dial':'',finalTitleConfirmed:false
   }};
 }
-function GalleryPicker({pick,color,onPick,onRemove,needsBuild,start}){
+function GalleryPicker({show,pick,color,onPick,onRemove,needsBuild,start}){
   const [cards,setCards]=useState(start?.cards??[]);
   const [status,setStatus]=useState('');
   const [filter,setFilter]=useState(start?.filter??{});
@@ -1626,10 +1718,12 @@ function GalleryPicker({pick,color,onPick,onRemove,needsBuild,start}){
     if(onPick(card,selected,origin)===false&&origin) return;
     setFilter({...filter,pending:null});
   }
-  return <div style={{display:'grid',gap:6,gridTemplateColumns:'minmax(0,1fr)',fontSize:12}}>
+  return <div style={{display:'grid',gap:6,gridTemplateColumns:'minmax(0,1fr)',fontSize:14}}>
+    {status}
+    <div hidden={!show} className="picker">
     <div className="input-label">ギャラリーの No.</div>
     <button className="btn bblu" disabled={status==='読み込み中…'} onClick={loadGallery}>ギャラリーを読む</button>
-    {status}
+
     {!!cards.length&&<>
       <select aria-label="ブランド" value={brand} onChange={e=>setFilter({brand:e.target.value})}>
         <option value="">ブランド</option>{[...new Set(cards.map(c=>c.brand_id))].map(b=><option key={b}>{b}</option>)}
@@ -1649,11 +1743,38 @@ function GalleryPicker({pick,color,onPick,onRemove,needsBuild,start}){
         </select></>}
     </>}
     <div style={{color:'var(--mut)'}}>同じ型番に、その色のカードがなければ、カードを選ばずに手で入れてください</div>
+    </div>
     {pick&&<>
       <div>選択中 No.{pick.no} {pick.brand_id} {pick.model} {color}</div>
       <button className="btn" onClick={()=>{setFilter({});onRemove();}}>選んだカードを外す</button>
       {needsBuild&&<div style={{color:'var(--acc)'}}>ギャラリーの No. を選んだので、タイトルを組み立て直して確定し、Item Specifics の一覧も『アプリの入力から作る』で作り直してください</div>}
     </>}
+  </div>;
+}
+
+const reasonTargets={
+  mismatch:{label:'管理番号の食い違い',step:1,target:'number'},
+  cost:{label:'原価',step:1,target:'cost'},
+  condition:{label:'状態',step:1,target:'condition'},
+  price:{label:'出品価格の書き方',step:1,target:'price'},
+  photos:{label:'写真',step:2,target:'photos'},
+  waiting:{label:'写真の読み込み待ち',step:2,target:'photos'},
+  error:{label:'エラーの写真',step:2,target:'photos'},
+  rebuildTitle:{label:'タイトルの作り直し',step:3,target:'build'},
+  confirmTitle:{label:'タイトルの確定',step:3,target:'final'},
+  length:{label:'タイトルの長さ',step:3,target:'final'},
+  specs:{label:'eBayの項目',step:6,target:'specTop'},
+  rebuildSpec:{label:'eBayの項目の作り直し',step:6,target:'specTop'},
+  duplicate:{label:'項目の重複',step:6,target:'patchSpecs'},
+  number:{label:'管理番号',step:1,target:'number'},
+};
+function Fold({name,label,folds,setFolds,children,plain}){
+  if(plain) return children;
+  return <div className="fold">
+    <button className="link" aria-expanded={!!folds[name]} onClick={()=>setFolds(f=>({...f,[name]:!f[name]}))}>
+      {label}　{folds[name]?'たたむ':'ひらく'}
+    </button>
+    <div hidden={!folds[name]}>{children}</div>
   </div>;
 }
 
@@ -1692,7 +1813,7 @@ function App() {
     setFinalTitleConfirmed(false);
     notifyListing([...messages,origin?.notice]);
   }
-  const [rtab,setRtab]=useState('html');
+  const [rtab,setRtab]=useState('spec');
   const [category,setCategory]=useState('watch');
   const isWatch=category==='watch';
 
@@ -1900,6 +2021,7 @@ function App() {
   };
 
   const applyDraft=draft=>{
+    resetView();
     remember(draft);
     setPickerStart(null);
     setStockItemId(draft.stockItemId??null);
@@ -2000,6 +2122,7 @@ function App() {
   };
 
   const handleClear=()=>{
+    resetView();
     remember(null);
     setPickerStart(null);
     setStockItemId(null);
@@ -2106,7 +2229,7 @@ function App() {
 
   const handleGenTitle=()=>{
     if(isWatch&&!cond) return alert('先に状態を選んでください');
-    setRtab('html');
+
     if(!brand.trim() || (isWatch ? !model.trim() && !wRefNumber.trim() : !model.trim())) {
       setTitleCandidates([isWatch ? 'Brand and Line or Reference Number are required.' : 'Brand and Model are required.']);
       return;
@@ -2468,7 +2591,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const buildWatchHtmlNow=()=>genWatchHTML({wReadOn,wReadExtras,title:(finalTitleInput.trim() || ebayTitle),cond,model,wRefNumber,wSerial,wCaseChoice,wCaseExtras,wCrystalExtras,wCrystalOn,wBeltChoice,wBeltExtras,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount});
 
   const handleGenerate=async()=>{
-    setGenBusy(true); setRtab('html');
+    setGenBusy(true); setRtab('desc');
     try{
       setHtml(isWatch
         ? buildWatchHtmlNow()
@@ -2634,7 +2757,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const photoFillDisabledReason=photoFillBusy ? 'AIの回答を待っています'
     : !photoFillRows.length ? '埋められるオレンジの行がありません'
     : photosReading>0 || photos.some(photo=>photo.uploading) ? '写真の読み込み・アップロードが終わるまで待ってください'
-    : !photos.some(photo=>photo.cloudinaryUrl && !photo.error) ? '写真がありません（上の欄にドラッグ）'
+    : !photos.some(photo=>photo.cloudinaryUrl && !photo.error) ? '写真がありません（左の「2 写真」に入れる）'
     : '';
   const getSpecAi=({key,value,kind})=>kind==='ok' && specKeyCounts.get(key)===1 &&
     Object.hasOwn(specAi,key) && specAi[key]?.value===value ? specAi[key] : null;
@@ -2651,7 +2774,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     if(busyRef.current || photoFillDisabledReason) return;
     const apiKey=localStorage.getItem(API_KEY_STORAGE_KEY);
     if(!apiKey){
-      setPhotoFillMsg('APIキーが設定されていません（右上の⚙で入れる）');
+      setPhotoFillMsg('APIキーが設定されていません（上の「設定」で入れる）');
       setPhotoFillErr(true);
       return;
     }
@@ -2806,25 +2929,151 @@ Style: choose from the allowed values only. Never use words from the model name.
   const confirmedEbayTitle = finalTitleConfirmed ? (ebayTitle || finalTitleInput).trim() : '';
   const readyPhotos=photos.filter(p=>p.cloudinaryUrl).map(p=>p.cloudinaryUrl);
   const readyReasons=[];
+  const addReason=(key,message)=>readyReasons.push({...reasonTargets[key],key,message});
   const stock=isWatch?watchCost(revoId,costManual,stockItemId):null;
   const linkedItem=stockItemId==null?null:stockItems().find(i=>i.id===stockItemId);
-  if(stock?.mismatch) readyReasons.push(stock.mismatch);
-  else if(isWatch&&stock.cost==null) readyReasons.push('原価が分かりません（ebay-calc に管理番号がない など）。原価を手で入れてください');
+  if(stock?.mismatch) addReason("mismatch",stock.mismatch);
+  else if(isWatch&&stock.cost==null) addReason("cost",'原価が分かりません（ebay-calc に管理番号がない など）。原価を手で入れてください');
   if(isWatch){
-    if(galleryPick && specBuiltPickAt!==galleryPick.picked_at) readyReasons.push('ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
-    if(galleryPick && titlePickAt!==galleryPick.picked_at) readyReasons.push('ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
-    if(!confirmedEbayTitle) readyReasons.push('タイトルを確定してください');
-    if((ebayTitle || finalTitleInput).trim().length>80) readyReasons.push('タイトルは80字以内にしてください');
-    if(!readyPhotos.length || readyPhotos.length>24) readyReasons.push('写真は1〜24枚にしてください');
-    if(photosReading>0) readyReasons.push('写真を読み込み中です');
-    if(photos.some(p=>p.uploading)) readyReasons.push('写真をアップロード中です');
-    if(photos.some(p=>p.error)) readyReasons.push('エラーの写真があります');
-    if(!normalizeRevoId(revoId)) readyReasons.push('管理番号を入力してください');
-    if(!CONDITIONS.includes(cond)) readyReasons.push('状態を選んでください');
-    if(!specPairs.length) readyReasons.push('Item Specifics を入力してください');
-    for(const [key,count] of specKeyCounts) if(count>1) readyReasons.push('項目名が重複しています：'+key);
-    if(listPriceUsd && !/^\d+(\.\d{1,2})?$/.test(listPriceUsd)) readyReasons.push('出品価格は半角数字で小数第2位まで入力してください');
+    if(galleryPick && specBuiltPickAt!==galleryPick.picked_at) addReason("rebuildSpec",'ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
+    if(galleryPick && titlePickAt!==galleryPick.picked_at) addReason("rebuildTitle",'ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
+    if(!confirmedEbayTitle) addReason("confirmTitle",'タイトルを確定してください');
+    if((ebayTitle || finalTitleInput).trim().length>80) addReason("length",'タイトルは80字以内にしてください');
+    if(!readyPhotos.length || readyPhotos.length>24) addReason("photos",'写真は1〜24枚にしてください');
+    if(photosReading>0) addReason("waiting",'写真を読み込み中です');
+    if(photos.some(p=>p.uploading)) addReason("waiting",'写真をアップロード中です');
+    if(photos.some(p=>p.error)) addReason("error",'エラーの写真があります');
+    if(!normalizeRevoId(revoId)) addReason("number",'管理番号を入力してください');
+    if(!CONDITIONS.includes(cond)) addReason("condition",'状態を選んでください');
+    if(!specPairs.length) addReason("specs",'Item Specifics を入力してください');
+    for(const [key,count] of specKeyCounts) if(count>1) addReason("duplicate",'項目名が重複しています：'+key);
+    if(listPriceUsd && !/^\d+(\.\d{1,2})?$/.test(listPriceUsd)) addReason("price",'出品価格は半角数字で小数第2位まで入力してください');
   }
+  const [step,setStep]=useState(1);
+  const [pickerOpen,setPickerOpen]=useState(true);
+  const [folds,setFolds]=useState({});
+  const [view,setView]=useState(0);
+  const [destination,setDestination]=useState(null);
+  const previous=useRef({});
+  function resetView(){
+    setView(n=>n+1);
+    setStep(1);
+    setRtab('spec');
+  }
+  const hasReason=key=>readyReasons.some(r=>r.key===key);
+  const auto={
+    brand:isWatch&&!(galleryPick&&brand.trim()&&(model.trim()||wRefNumber.trim())),
+    words:!!(wSlotWater||wSlotMaterial||wSlotFunction||wSlotDecoration||wSerial),
+    direct:!!(ebayDraftUrl||ebaySendMsg),edit:hasReason('duplicate'),sold:!!soldText
+  };
+  const foldProps={folds,setFolds};
+  React.useLayoutEffect(()=>{
+    const last=previous.current;
+    // 下書きの切り替え時だけ初期化し、以降は条件が成立した瞬間だけ開く。
+    const reset=last.view!==view;
+    const picked=galleryPick?.picked_at;
+    if(reset){
+      setFolds(auto);
+      setPickerOpen(!galleryPick);
+      document.querySelectorAll('.workspace,.fcontent,.rcontent').forEach(el=>el.scrollTop=0);
+    }else{
+      const opened=Object.keys(auto).filter(key=>auto[key]&&!last.auto[key]);
+      if(opened.length) setFolds(f=>({...f,...Object.fromEntries(opened.map(k=>[k,true]))}));
+      if(last.picked!==picked) setPickerOpen(!galleryPick);
+    }
+    if(pickerStart&&last.pickerStart!==pickerStart){
+      setStep(1);
+      setPickerOpen(true);
+    }
+    previous.current={view,auto,picked,pickerStart};
+  });
+  React.useEffect(()=>{
+    function blockFiles(e){
+      if(e.dataTransfer?.types.includes('Files')) e.preventDefault();
+    }
+    window.addEventListener('dragover',blockFiles);
+    window.addEventListener('drop',blockFiles);
+    return ()=>{
+      window.removeEventListener('dragover',blockFiles);
+      window.removeEventListener('drop',blockFiles);
+    };
+  },[]);
+  function jump(reason){
+    if(reason.step===6) setRtab('spec');
+    else setStep(reason.step);
+    if(reason.key==='duplicate') setFolds(f=>({...f,edit:true}));
+    if(reason.target==='brandInput') setFolds(f=>({...f,brand:true}));
+    setDestination({...reason});
+  }
+  React.useLayoutEffect(()=>{
+    if(!destination) return;
+    const el=document.getElementById(destination.target);
+    el?.focus({preventScroll:true});
+    el?.scrollIntoView({block:destination.step===6?'start':'center'});
+    setDestination(null);
+  },[destination]);
+  const messages=n=>readyReasons.filter(r=>r.step===n).map((r,i)=>
+    <div key={i} className="warning">{r.message}</div>);
+  const beltMissing=!wBeltFree&&!wBeltSizeCm;
+  const no=hasNo(galleryPick?.no)?'No.'+galleryPick.no:'';
+  const colors=(galleryPick?.dialTitle||!galleryColor)?[galleryPick?.dialTitle,galleryPick?.caseSpec]:[galleryColor];
+  const cardName=[no,...colors].filter(Boolean).join('・');
+  const watchName=[brand||galleryPick?.brand_id,wRefNumber||galleryPick?.model||model].filter(Boolean).join(' ');
+  // 準備完了の判定は全件のまま、帯だけを表示順にまとめる。
+  function watchBar(){
+    const missing=[];
+    for(const key of Object.keys(reasonTargets)){
+      const reason=readyReasons.find(r=>r.key===key);
+      if(!reason) continue;
+      if(key==='rebuildTitle'&&hasReason('confirmTitle')) continue;
+      if(key==='rebuildSpec'&&hasReason('specs')) continue;
+      const entry={...reason};
+      if(key==='mismatch'&&reason.message==='利益計算シートに管理番号を入れてください') entry.label='シートの管理番号';
+      if(key==='confirmTitle'&&hasReason('rebuildTitle')) entry.target='build';
+      missing.push(entry);
+    }
+    const next=missing[0];
+    return <section className="overview">
+      <div className="identity">
+        {photos[0]&&<img src={photos[0].url} alt=""/>}
+        <div><b>{cardName||(!watchName&&'時計をまだ選んでいません')}</b><div>{watchName}</div></div>
+      </div>
+      <div className="figures">
+        <span><span className={cond?.length>10?"long-label":""}>状態</span> <b>{cond||'まだ'}</b></span>
+        <span><span className="long-label">出品</span>価格 <b>{listPriceUsd?'$'+listPriceUsd:'まだ'}</b></span>
+        <span>利益 <b>{stock.cost==null||!listPriceUsd||hasReason('price')?'—':<Profit usd={Number(listPriceUsd)} cost={stock.cost}/>}</b></span>
+      </div>
+      <div className="action">
+        {draftCreatedAt?<><b>作成済み</b>{!next&&<button className="link" onClick={handleReady}>もう一度、作成準備完了にする</button>}</>
+          :next?<button className="next" onClick={()=>jump(next)}>次：{next.label}</button>
+          :<button className={draftReady?'again':'ready'} onClick={handleReady}>{draftReady&&'もう一度、'}作成準備完了にする</button>}
+      </div>
+      <b className="count">{next?'あと'+missing.length+'つ':'全部そろいました'}</b>
+      <div className="chips">
+        {missing.map(r=><button key={r.key} onClick={()=>jump(r)}>{r.label}</button>)}
+        {draftReady&&!draftCreatedAt&&<b>準備完了に入っています</b>}
+        {beltMissing&&<span>ベルトの長さがまだです</span>}
+        {!listPriceUsd&&<span>出品価格がまだです</span>}
+      </div>
+    </section>;
+  }
+  function section(n,name,summary,children){
+    const done=!readyReasons.some(r=>r.step===n)&&!(n===1&&!listPriceUsd||n===5&&beltMissing);
+    return <section className="step">
+      <button className="heading" aria-expanded={step===n} onClick={()=>setStep(step===n?0:n)}
+        onDrop={n===2?e=>{
+          if(!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          setStep(2);
+          handleFiles(e.dataTransfer.files);
+        }:undefined}>
+        <b className={done?'complete':'number'}>{done?'✓':n}</b>
+        <strong>{name}</strong><span>{summary}</span><small>{step===n?'たたむ':'ひらく'}</small>
+      </button>
+      <div hidden={step!==n} className="step-body">{messages(n)}{children}</div>
+    </section>;
+  }
+
   const buildReadySnapshot=()=>({
     title:confirmedEbayTitle,html:buildWatchHtmlNow(),cond,revoId:normalizeRevoId(revoId),listPriceUsd,
     photos:readyPhotos,
@@ -2962,9 +3211,7 @@ Style: choose from the allowed values only. Never use words from the model name.
 
   const itemSpecificsChatPanel = isWatch && (
     <div className="sec" style={{marginTop:10}}>
-      <button className="btn bblu bsm" onClick={handleChatItemSpecifics}>
-        ChatGPTで確認
-      </button>
+<div id="specTop" tabIndex={-1}>{messages(6)}</div>
       <button type="button" className="btn bblu bsm" style={{marginLeft:6}} ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
         アプリの入力から作る
       </button>
@@ -2974,6 +3221,59 @@ Style: choose from the allowed values only. Never use words from the model name.
       {photoFillDisabledReason&&<div className="note">{photoFillDisabledReason}</div>}
       <div className="note">AIの行は写真と見比べてからチェック。TSVは、チェックしたAIの行だけ値が出る</div>
       {photoFillMsg&&<div className="note" role="status" style={photoFillErr?{color:'var(--danger, #ff6b6b)'}:undefined}>{photoFillMsg}</div>}
+      {specOverwritePending&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>もう一度押すと、今の内容を上書きします</div>}
+      <div className="note">タイトルの入力を変えたら押し直す（済みは消える）</div>
+      <div className="note" style={{marginTop:6}}>{specPairs.length}項目を認識しました</div>
+      {specPairs.length>0&&(
+        <>
+          <div className="note" style={{marginTop:4}}>
+            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・AI ${remainingAi}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
+          </div>
+          <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
+            <button type="button" className="btn bblu bsm" aria-expanded={specExpanded} onClick={()=>setSpecExpanded(prev=>!prev)}>
+              {specExpanded?'たたむ':'ひらく'}
+            </button>
+          </div>
+          {specExpanded&&(
+            <div style={{marginTop:6,border:'1px solid var(--line)',borderRadius:6}}>
+              {specPairs.map((p,i)=>{
+                const checked=isSpecChecked(i);
+                const ai=getSpecAi(p);
+                const next=i===nextSpecIndex;
+                const translation=Object.hasOwn(WATCH_ITEM_SPEC_JP,p.key) ? WATCH_ITEM_SPEC_JP[p.key] : '';
+                return (
+                  <div className={checked?'checked':''} key={i} ref={next?nextSpecRef:null} onClick={()=>handleSpecRowClick(p,i)}
+                    style={{display:'grid',gridTemplateColumns:'24px minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',padding:'6px 8px',
+                      borderBottom:i<specPairs.length-1?'1px solid var(--line)':'none',borderLeft:`4px solid ${next?'var(--acc)':'transparent'}`,cursor:'pointer'}}>
+                    <input type="checkbox" aria-label={`${p.key}（${i+1}行目）`} checked={checked}
+                      onClick={e=>e.stopPropagation()}
+                      onChange={e=>{
+                        if(e.target.checked) markSpecChecked(i);
+                        else setSpecChecked(prev=>({...prev,[i]:false}));
+                      }} />
+                    <button type="button"
+                      style={{gridColumn:'span 2',display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',
+                        padding:0,border:0,background:'transparent',textAlign:'left',cursor:'pointer',overflowWrap:'anywhere',fontSize:15,
+                        color:p.kind==='change'?'var(--danger, #ff6b6b)':p.kind==='blank'?'var(--muted, #888)':'inherit',
+                        textDecoration:checked?'line-through':'none'}}>
+                      <span>
+                        {translation&&<b>{translation}</b>}<small style={{display:"block"}}>{p.key}</small>
+
+                      </span>
+                      <span style={p.kind==='look'?{color:'#983909'}:undefined}>
+                        {p.kind==='blank'?<>空欄にする{p.value&&<small style={{marginLeft:6,fontSize:14}}>{p.value}</small>}</>:p.value}
+                        {ai&&<span style={{marginLeft:6,padding:'1px 4px',borderRadius:3,background:'var(--blu, #4a90e2)',color:'#fff',fontSize:14}}>AI</span>}
+                        {typeof ai?.note==='string' && ai.note&&<span style={{display:'block',fontSize:14,color:'var(--muted, #888)'}}>{ai.note}</span>}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+      <Fold name="direct" label="eBayの下書きに直接入れる" {...foldProps}>
       <div style={{marginTop:10}}>
         <label className="input-label" htmlFor="ebay-draft-url">eBay の下書き</label>
         <input
@@ -2994,67 +3294,21 @@ Style: choose from the allowed values only. Never use words from the model name.
         {ebaySendMsg&&(!ebaySentChanged || ebaySendErr)&&<div className="note" role="status" style={ebaySendErr?{color:'var(--danger, #ff6b6b)'}:undefined}>{ebaySendMsg}</div>}
         <div className="note">eBay の下書きのタブは閉じてから「埋めて」と打つ（同じ下書きを2か所で開かないため）</div>
       </div>
-      {specOverwritePending&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>もう一度押すと、今の内容を上書きします</div>}
-      <div className="note">タイトルの入力を変えたら押し直す（済みは消える）</div>
-      <textarea
+      </Fold>
+      <Fold name="edit" label="一覧を文字で直す・ほかのやり方" {...foldProps}>
+      <button className="btn bblu bsm" onClick={handleChatItemSpecifics}>
+        ChatGPTで確認
+      </button>
+      <textarea id="patchSpecs"
         value={specPasteText}
         onChange={e=>{specPasteVersion.current++;setSpecOverwritePending(false);setSpecPasteText(e.target.value);setSpecChecked({});}}
         placeholder="ChatGPTの返答をコードブロックごと貼り付け"
         style={{marginTop:10,minHeight:120,resize:'vertical'}}
       />
-      <div className="note" style={{marginTop:6}}>{specPairs.length}項目を認識しました</div>
-      {specPairs.length>0&&(
-        <>
-          <div className="note" style={{marginTop:4}}>
-            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・AI ${remainingAi}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
-          </div>
-          <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
-            <button type="button" className="btn bblu bsm" aria-expanded={specExpanded} onClick={()=>setSpecExpanded(prev=>!prev)}>
-              {specExpanded?'たたむ':'ひらく'}
-            </button>
-            <button className="btn bblu bsm" onClick={()=>handleSpecCopy('tsv',specTsv)}>
+      {!!specPairs.length&&            <button className="btn bblu bsm" onClick={()=>handleSpecCopy('tsv',specTsv)}>
               {specCopied==='tsv'?'✓ コピー済み':'TSVコピー'}
-            </button>
-          </div>
-          {specExpanded&&(
-            <div style={{marginTop:6,border:'1px solid var(--line)',borderRadius:6}}>
-              {specPairs.map((p,i)=>{
-                const checked=isSpecChecked(i);
-                const ai=getSpecAi(p);
-                const next=i===nextSpecIndex;
-                const translation=Object.hasOwn(WATCH_ITEM_SPEC_JP,p.key) ? WATCH_ITEM_SPEC_JP[p.key] : '';
-                return (
-                  <div key={i} ref={next?nextSpecRef:null} onClick={()=>handleSpecRowClick(p,i)}
-                    style={{display:'grid',gridTemplateColumns:'24px minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',padding:'6px 8px',
-                      borderBottom:i<specPairs.length-1?'1px solid var(--line)':'none',borderLeft:`4px solid ${next?'var(--acc)':'transparent'}`,cursor:'pointer'}}>
-                    <input type="checkbox" aria-label={`${p.key}（${i+1}行目）`} checked={checked}
-                      onClick={e=>e.stopPropagation()}
-                      onChange={e=>{
-                        if(e.target.checked) markSpecChecked(i);
-                        else setSpecChecked(prev=>({...prev,[i]:false}));
-                      }} />
-                    <button type="button"
-                      style={{gridColumn:'span 2',display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',
-                        padding:0,border:0,background:'transparent',textAlign:'left',cursor:'pointer',overflowWrap:'anywhere',fontSize:14,
-                        color:p.kind==='change'?'var(--danger, #ff6b6b)':p.kind==='blank'?'var(--muted, #888)':'inherit',
-                        textDecoration:checked?'line-through':'none',opacity:checked?0.5:1}}>
-                      <span>
-                        <strong>{p.key}</strong>
-                        {translation&&<span style={{display:'block',fontSize:12,opacity:0.7}}>{translation}</span>}
-                      </span>
-                      <span style={p.kind==='look'?{color:'var(--acc, #f5a623)'}:undefined}>
-                        {p.kind==='blank'?<>空欄にする{p.value&&<small style={{marginLeft:6,fontSize:12}}>{p.value}</small>}</>:p.value}
-                        {ai&&<span style={{marginLeft:6,padding:'1px 4px',borderRadius:3,background:'var(--blu, #4a90e2)',color:'#fff',fontSize:11}}>AI</span>}
-                        {typeof ai?.note==='string' && ai.note&&<span style={{display:'block',fontSize:12,color:'var(--muted, #888)'}}>{ai.note}</span>}
-                      </span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
+            </button>}
+      </Fold>
     </div>
   );
   const titleTools = titleCandidates.length>0 && (
@@ -3073,11 +3327,17 @@ Style: choose from the allowed values only. Never use words from the model name.
                 <span className={`cand-chars ${chars>80?'over':''}`}>{chars} / 80</span>
               </div>
             )}
+            {isWatch&&!isError&&<button onClick={()=>{
+              if(finalTitleInput&&finalTitleInput!==t&&!confirm('確定の欄のタイトルを入れ替えますか？')) return;
+              setFinalTitleInput(t);
+              setFinalTitleConfirmed(false);
+            }}>このタイトルを確定の欄に入れる</button>}
+            {isWatch&&t.startsWith('Brand and ')&&<button onClick={()=>jump({step:1,target:'brandInput'})}>1 時計と値段で、ブランドと型番を入れてください</button>}
           </div>
         );
       })}
       {titleCandidates[0]&&!titleCandidates[0].startsWith('Error:')&&!titleCandidates[0].startsWith('Brand and ')&&(
-        <>
+        <Fold name="sold" label="ChatGPTに相談する" {...foldProps} plain={!isWatch}>
           <label className="input-label" htmlFor="sold-text" style={{display:'block'}}>Sold検索結果を貼り付け（eBayのSold画面でCtrl+A → Ctrl+C）</label>
           <textarea
             id="sold-text"
@@ -3087,16 +3347,16 @@ Style: choose from the allowed values only. Never use words from the model name.
             placeholder="eBayのSold検索結果ページを全選択してコピーし、ここに貼り付けてください"
           />
           <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginTop:4}}>
-            <span style={{fontSize:11,color:'var(--mut)'}}>{soldText.length}文字</span>
+            <span style={{fontSize:14,color:'var(--mut)'}}>{soldText.length}文字</span>
             <button className="btn bsec bsm" onClick={()=>{setSoldText('');setSoldErr(false);setPromptCopyError(false);}}>クリア</button>
           </div>
-          {soldErr&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>⚠ Sold検索結果を貼り付けてください</div>}
-          {soldText.length>30000&&<div style={{fontSize:11,color:'var(--acc)',marginTop:4}}>文字数が多いためChatGPT側で切られる可能性があります</div>}
+          {soldErr&&<div style={{fontSize:14,color:'var(--red)',marginTop:4}}>⚠ Sold検索結果を貼り付けてください</div>}
+          {soldText.length>30000&&<div style={{fontSize:14,color:'var(--acc)',marginTop:4}}>文字数が多いためChatGPT側で切られる可能性があります</div>}
           <button className="btn bblu bfull" onClick={handleConsultChatGPT} style={{marginTop:8}}>
             {promptCopied?'コピーしました！ChatGPTでCtrl+V':'プロンプトをコピーしてChatGPTを開く'}
           </button>
-          {promptCopyError&&<div style={{fontSize:11,color:'var(--red)',marginTop:4}}>コピーに失敗しました。もう一度押してください</div>}
-        </>
+          {promptCopyError&&<div style={{fontSize:14,color:'var(--red)',marginTop:4}}>コピーに失敗しました。もう一度押してください</div>}
+        </Fold>
       )}
     </div>
   );
@@ -3139,6 +3399,13 @@ Style: choose from the allowed values only. Never use words from the model name.
     return fields;
   }
   React.useLayoutEffect(()=>{baseline.current=screen();},[revision]);
+  function hasChanges(state=JSON.stringify(screen())){
+    return photos.some(p=>p.uploading||p.error)||state!==JSON.stringify(baseline.current);
+  }
+  function startFresh(){
+    if(photosReading>0) return alert('写真を読み込み中です。終わってからもう一度押してください');
+    if(!hasChanges()||confirm('入力中の内容が失われます。続けますか？')) handleClear();
+  }
   function maySwitch(request){
     if(request.version!==listingInbox.version) return false;
     if(photosReading>0){
@@ -3146,9 +3413,9 @@ Style: choose from the allowed values only. Never use words from the model name.
       return false;
     }
     const state=JSON.stringify(screen());
-    const pending=photos.some(p=>p.uploading||p.error);
+
     const token=state+JSON.stringify(photos.map(p=>[p.id,p.uploading,p.error]));
-    if((pending||state!==JSON.stringify(baseline.current))&&token!==request.accepted){
+    if(hasChanges(state)&&token!==request.accepted){
       if(!confirm('入力中の内容が失われます。続けますか？')) return false;
       request.accepted=token;
     }
@@ -3290,8 +3557,88 @@ Style: choose from the allowed values only. Never use words from the model name.
     return [d.brand,d.model,d.label,d.wRefNumber,d.revoId,d.galleryPick?.no].some(v=>String(v || '').toLowerCase().includes(q));
   });
 
+  const conditionPanel=(
+          <div className="sec">
+            <div className="sttl">コンディション</div>
+            <div id="condition" tabIndex={-1} className="cwrap">
+              {CONDITIONS.map(c=><div key={c} className={`cbtn ${cond===c?'on':''}`} onClick={()=>{
+                if(c!==cond){
+                  const choice=appearance(c);
+                  setCond(c);
+                  setAppChoice(choice);
+                  setWCaseChoice(choice);
+                  setWBeltChoice(choice);
+                  if(isWatch&&(ebayTitle||titleCandidates.length||finalTitleInput)) alert('状態を変えたので、タイトルを組み立て直してください');
+                }
+                if(isWatch&&priceRec&&!priceChoice&&!priceEdited&&(!listPriceUsd||priceSide(c)!==priceSide(cond))){
+                  setListPriceUsd(String(priceRec[priceSide(c)]?.recUsd??''));
+                }
+              }}>{c}</div>)}
+            </div>
+            {!isWatch&&<>
+              <div className="input-label" style={{marginTop:8}}>自由記入（特殊なときだけ）</div>
+              <input type="text" value={condFree} onChange={e=>setCondFree(e.target.value)} placeholder="Cosmetic Near MINT" />
+              <div className="note">入力すると説明文の Total Condition がこの文字に置き換わります。空欄なら通常どおり。タイトルには影響しません。</div>
+            </>}
+          </div>
+  );
+
+  const photoPanel=(
+          <div className="sec">
+            <div className="sttl">基本情報</div>
+            <div id="photos" role="button" tabIndex={0} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();fileRef.current.click();}}} className="dz"
+              onClick={() => fileRef.current.click()}
+              onDragOver={e => e.preventDefault()}
+              onDrop={e => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}
+            >
+              <div style={{fontSize:24}}></div>
+              <div style={{marginTop:6, fontSize:14, color:'var(--mut)'}}>ドロップ or クリックで写真を追加</div>
+            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              accept="image/*"
+              style={{display:'none'}}
+              onChange={e => handleFiles(e.target.files)}
+            />
+            {photos.length > 0 && (
+              <div className="pgrid">
+                {photos.map((p, i) => (
+                  <div key={i} className="pthumb">
+                    <img src={p.url} alt="" />
+                    <div className="pidx">{i + 1}</div>
+                    <div style={{position:'absolute', top:4, right:4, fontSize:14, fontWeight:700, lineHeight:1}}>
+                      {p.uploading && <span style={{color:'var(--acc)'}}>{"\u2b06"}{isWatch&&"アップロード中"}</span>}
+                      {!p.uploading && p.cloudinaryUrl && <span style={{color:'var(--blu)'}}>{"\u2601"}</span>}
+                      {!p.uploading && p.error && <span style={{color:'var(--red)'}}>{"\u26a0"}{isWatch&&"エラー"}</span>}
+                    </div>
+                    <div className="pctrl">
+                      <button aria-label="外す" title="外す" className="tgbtn" style={{fontSize:14, padding:'2px 5px'}} onClick={() => setPhotos(prev => prev.filter((_, j) => j !== i))}>{"\u2715"}</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+  );
   return (
-    <div id="root">
+    <div className="app">
+      <header><strong>出品アプリ</strong>
+          <button className="hbtn" onClick={handleSave} title="保存">保存</button>
+          <button className="hbtn" onClick={openDraftModal} title="検索">下書きをさがす</button>
+          <button className="hbtn" style={{width:'auto',padding:'0 7px'}} onClick={()=>{
+            const fresh=readDrafts();
+            setDraftList(fresh);
+            setCandidateIds(fresh.filter(d=>d.category==='watch'&&d.draftReady&&!d.draftCreatedAt).map(d=>d.id));
+            setCsvMessage('');
+          }}>下書き候補（{candidates.length}）</button>
+          <button className="hbtn" onClick={startFresh} title="クリア">新しく始める</button>
+              <button className={`tbtn ${isWatch?'on':''}`} style={{fontSize:14,padding:11}} onClick={()=>setCategory('watch')}>腕時計</button>
+              <button className={`tbtn ${!isWatch?'on':''}`} style={{fontSize:14,padding:11}} onClick={()=>setCategory('camera')}>カメラ</button>
+          <button className="hbtn" onClick={()=>setApiKeyModalOpen(true)} title="APIキー設定">設定</button>
+      </header>
+      {isWatch&&watchBar()}
       {savedToast&&<div className="toast" style={{background:savedToast.error?"var(--red)":undefined}}>{savedToast.message}</div>}
       {candidateIds&&(
         <div className="draft-overlay">
@@ -3319,7 +3666,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                     <td>{s.title}<br/><b>{s.revoId}</b>{mismatch&&<div style={{color:'var(--red)'}}>{mismatch}</div>}</td>
                     <td>{s.cond} → {c.csv || '空'}<br/>{c.edit}</td>
                     <td>{s.photos.length}</td><td>{s.listPriceUsd?'$'+s.listPriceUsd:'—'}</td>
-                    <td>{info?<div style={{whiteSpace:'nowrap'}}>US DDP ${info.ddp}{cost!=null&&<>
+                    <td>{info?<div style={{whiteSpace:'normal'}}>US DDP ${info.ddp}{cost!=null&&<>
                       <div>受ける線 {info.floor>=info.list?'なし':'$'+info.floor}</div>
                       <div>想定利益 <Profit usd={info.list} cost={cost}/></div>
                     </>}</div>:'—'}</td>
@@ -3335,7 +3682,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                 <button className="btn bblu" disabled={!items.length} onClick={()=>markCreated(selected.map(d=>d.id))}>チェックした品を作成済みにする</button>
               </div>
               {csvMessage&&<p role="status">{csvMessage}</p>}
-              <div style={{opacity:0.72}}>
+              <div >
                 <b>作成済み（最新20件）</b>
                 {recentCreated.map(d=><div key={d.id} style={{marginTop:8}}>
                   {new Date(d.draftCreatedAt).toLocaleString('ja-JP')}　{d.draftReady?.revoId ?? d.revoId}　{d.draftReady?.title ?? d.ebayTitle}　
@@ -3390,7 +3737,7 @@ Style: choose from the allowed values only. Never use words from the model name.
             </div>
             <div className="draft-foot">
               {!linkMenu&&<button className="btn bsec bsm" onClick={handleDeleteAllDrafts}>全件削除</button>}
-              <span style={{fontSize:11,color:'var(--mut)',alignSelf:'center'}}>{filteredDrafts.length} 件</span>
+              <span style={{fontSize:14,color:'var(--mut)',alignSelf:'center'}}>{filteredDrafts.length} 件</span>
             </div>
           </div>
         </div>
@@ -3424,123 +3771,16 @@ Style: choose from the allowed values only. Never use words from the model name.
           </div>
         </div>
       )}
-      {/* ── Form panel ── */}
+      <main className="workspace">
       <div className="fpanel">
-        <div className="fpanel-header">
-          <span className="fhtxt">Listing Generator</span>
-          <button className="hbtn" onClick={handleSave} title="保存">💾</button>
-          <button className="hbtn" onClick={handleClear} title="クリア">C</button>
-          <button className="hbtn" onClick={openDraftModal} title="検索">⌕</button>
-          <button className="hbtn" style={{width:'auto',padding:'0 7px'}} onClick={()=>{
-            const fresh=readDrafts();
-            setDraftList(fresh);
-            setCandidateIds(fresh.filter(d=>d.category==='watch'&&d.draftReady&&!d.draftCreatedAt).map(d=>d.id));
-            setCsvMessage('');
-          }}>下書き候補（{candidates.length}）</button>
-          <button className="hbtn" onClick={()=>setApiKeyModalOpen(true)} title="APIキー設定">⚙</button>
-        </div>
         <div className="fcontent">
-
-          <div className="sec">
-            <div className="sttl">カテゴリー</div>
-            <div className="tgrid" style={{gridTemplateColumns:'repeat(2,1fr)'}}>
-              <div className={`tbtn ${isWatch?'on':''}`} style={{fontSize:14,padding:11}} onClick={()=>setCategory('watch')}>⌚ 腕時計</div>
-              <div className={`tbtn ${!isWatch?'on':''}`} style={{fontSize:14,padding:11}} onClick={()=>setCategory('camera')}>📷 カメラ</div>
-            </div>
-          </div>
-
-          {isWatch&&<div className="sec">
-            <div className="sttl">タイトル構成の例（80文字ルール）</div>
-            <div style={{display:'flex',flexWrap:'wrap',gap:6,marginBottom:6}}>
-              {[
-                ['先頭修飾語','Vintage'],
-                ['コンディション+付属品','[Exc+5 w/Box]'],
-                ['Brand','SEIKO'],
-                ['Line/SubModel','5'],
-                ['RefNumber','6309-7040'],
-                ['可変枠',"42mm Black Dial Diver's"],
-                ['Movement','Auto'],
-                ['Gender',"Men's"],
-                ['(固定)','Watch'],
-              ].map(([label,val],i)=>(
-                <div key={i} style={{display:'flex',flexDirection:'column',alignItems:'center',padding:'4px 8px',border:'1px solid var(--bdr)',borderRadius:6,background:'var(--bg)'}}>
-                  <span style={{fontSize:9,color:'var(--mut)',marginBottom:2,whiteSpace:'nowrap'}}>{label}</span>
-                  <span style={{fontSize:11,fontFamily:'var(--mono)',fontWeight:600}}>{val}</span>
-                </div>
-              ))}
-            </div>
-            <div style={{fontSize:10,color:'var(--mut)'}}>例：Vintage [Exc+5 w/Box] SEIKO 5 6309-7040 42mm Black Dial Diver's Auto Men's Watch（80文字）</div>
-          </div>}
-
           {!isWatch&&<div className="sec">
             <div className="sttl">商品タイプ</div>
             <div className="tgrid">
               {TYPES.map(t=><div key={t} className={`tbtn ${pType===t?'on':''}`} onClick={()=>{setPType(t);setBundles([]);}}>{t}</div>)}
             </div>
           </div>}
-
-          <div className="sec">
-            <div className="sttl">コンディション</div>
-            <div className="cwrap">
-              {CONDITIONS.map(c=><div key={c} className={`cbtn ${cond===c?'on':''}`} onClick={()=>{
-                if(c!==cond){
-                  const choice=appearance(c);
-                  setCond(c);
-                  setAppChoice(choice);
-                  setWCaseChoice(choice);
-                  setWBeltChoice(choice);
-                  if(isWatch&&(ebayTitle||titleCandidates.length||finalTitleInput)) alert('状態を変えたので、タイトルを組み立て直してください');
-                }
-                if(isWatch&&priceRec&&!priceChoice&&!priceEdited&&(!listPriceUsd||priceSide(c)!==priceSide(cond))){
-                  setListPriceUsd(String(priceRec[priceSide(c)]?.recUsd??''));
-                }
-              }}>{c}</div>)}
-            </div>
-            {!isWatch&&<>
-              <div className="input-label" style={{marginTop:8}}>自由記入（特殊なときだけ）</div>
-              <input type="text" value={condFree} onChange={e=>setCondFree(e.target.value)} placeholder="Cosmetic Near MINT" />
-              <div className="note">入力すると説明文の Total Condition がこの文字に置き換わります。空欄なら通常どおり。タイトルには影響しません。</div>
-            </>}
-          </div>
-
-          <div className="sec">
-            <div className="sttl">基本情報</div>
-            <div className="dz"
-              onClick={() => fileRef.current.click()}
-              onDragOver={e => e.preventDefault()}
-              onDrop={e => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}
-            >
-              <div style={{fontSize:24}}></div>
-              <div style={{marginTop:6, fontSize:12, color:'var(--mut)'}}>ドロップ or クリックで写真を追加</div>
-            </div>
-            <input
-              ref={fileRef}
-              type="file"
-              multiple
-              accept="image/*"
-              style={{display:'none'}}
-              onChange={e => handleFiles(e.target.files)}
-            />
-            {photos.length > 0 && (
-              <div className="pgrid">
-                {photos.map((p, i) => (
-                  <div key={i} className="pthumb">
-                    <img src={p.url} alt="" />
-                    <div className="pidx">{i + 1}</div>
-                    <div style={{position:'absolute', top:4, right:4, fontSize:11, fontWeight:700, lineHeight:1}}>
-                      {p.uploading && <span style={{color:'var(--acc)'}}>{"\u2b06"}</span>}
-                      {!p.uploading && p.cloudinaryUrl && <span style={{color:'var(--blu)'}}>{"\u2601"}</span>}
-                      {!p.uploading && p.error && <span style={{color:'var(--red)'}}>{"\u26a0"}</span>}
-                    </div>
-                    <div className="pctrl">
-                      <button className="tgbtn" style={{fontSize:10, padding:'2px 5px'}} onClick={() => setPhotos(prev => prev.filter((_, j) => j !== i))}>{"\u2715"}</button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
+{!isWatch&&conditionPanel}{!isWatch&&photoPanel}
           {!isWatch&&<>
           <div className="sec">
             <div className="sttl">カメラ情報</div>
@@ -3608,7 +3848,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                   value={finalTitleInput}
                   onChange={e=>{setFinalTitleInput(e.target.value);setFinalTitleConfirmed(false);}}
                   placeholder=""
-                  style={{borderColor:'var(--acc)',...(finalTitleConfirmed ? {backgroundColor:'rgba(245,166,35,0.15)'} : {})}}
+                  style={{borderColor:'var(--acc)',...(finalTitleConfirmed ? {backgroundColor:'var(--acc-lo)'} : {})}}
                 />
                 <button
                   type="button"
@@ -3637,13 +3877,13 @@ Style: choose from the allowed values only. Never use words from the model name.
             <div className="sttl">Appearance</div>
             <div className="frow" style={{flexDirection:'column',gap:6}}>
               <div className={`fopt ${appChoice==='beautiful'?'on':''}`} onClick={()=>setAppChoice('beautiful')}>
-                Appearance is beautiful. <span style={{color:'var(--mut)',fontSize:10,marginLeft:6}}>← Mint以上</span>
+                Appearance is beautiful. <span style={{color:'var(--mut)',fontSize:14,marginLeft:6}}>← Mint以上</span>
               </div>
               <div className={`fopt ${appChoice==='scuffs'?'on':''}`} onClick={()=>setAppChoice('scuffs')}>
-                Tiny scuffs from normal use. <span style={{color:'var(--mut)',fontSize:10,marginLeft:6}}>← Near MINTの時</span>
+                Tiny scuffs from normal use. <span style={{color:'var(--mut)',fontSize:14,marginLeft:6}}>← Near MINTの時</span>
               </div>
               <div className={`fopt ${appChoice==='signs'?'on':''}`} onClick={()=>setAppChoice('signs')}>
-                It shows signs of use. <span style={{color:'var(--mut)',fontSize:10,marginLeft:6}}>← Exc+5以下の時</span>
+                It shows signs of use. <span style={{color:'var(--mut)',fontSize:14,marginLeft:6}}>← Exc+5以下の時</span>
               </div>
             </div>
             <ExtraEditor
@@ -3713,51 +3953,89 @@ Style: choose from the allowed values only. Never use words from the model name.
           </>}
 
           {isWatch&&<>
-            <div className="sec">
-              <div className="sttl">腕時計 基本情報</div>
-              <div className="chklist"><div className={`chkbtn ${wReadOn?'on':''}`} onClick={()=>setWReadOn(p=>!p)}><span className="dot" />READ</div></div>
-              {wReadOn && <ReadEditor getWarning={readWarning} extras={wReadExtras} refs={['Case','Crystal','Belt','Functional','Bundled Items','なし']} onAdd={()=>addReadExtra(setWReadExtras)} onUpdate={(id,f,v)=>updateExtra(setWReadExtras,id,f,v)} onRemove={id=>removeExtra(setWReadExtras,id)} onChat={()=>handleChatRead(wReadExtras)} />}
-              <div className="input-label">先頭修飾語</div><div className="chklist">{WATCH_MODIFIERS.map(x=><div key={x.key} className={`chkbtn ${wModifier===x.key?'on':''}`} onClick={()=>setWModifier(x.key)}><span className="dot" />{x.label}</div>)}</div>
-              {wModifier==='vintageYear'&&<input type="text" value={wModifierYear} onChange={e=>setWModifierYear(e.target.value)} placeholder="1970s" style={{marginTop:7}} />}
-              <div className="input-label">Accessories（タイトル w/）</div><div className="chklist">{WATCH_ACCESSORIES.map(x=><div key={x} className={`chkbtn ${wAccessories.includes(x)?'on':''}`} onClick={()=>toggleWatchAccessory(x)}><span className="dot" />{x}</div>)}</div>
-              <GalleryPicker start={pickerStart} key={pickerKey} pick={galleryPick} color={galleryColor} onPick={applyGalleryCard}
+          {section(1,'時計と値段',[no,cond,listPriceUsd&&'$'+listPriceUsd,revoId].filter(Boolean).join(' ・ '),<>
+            {galleryPick&&<div className="selection"><b>{cardName}　{watchName}</b>
+              <button onClick={()=>setPickerOpen(!pickerOpen)}>{pickerOpen?'たたむ':'No. を選び直す'}</button></div>}
+              <GalleryPicker show={pickerOpen} start={pickerStart} key={pickerKey} pick={galleryPick} color={galleryColor} onPick={applyGalleryCard}
                 needsBuild={galleryPick && (titlePickAt!==galleryPick.picked_at || specBuiltPickAt!==galleryPick.picked_at || !finalTitleConfirmed)}
                 onRemove={()=>{setPriceRec(null);setPriceChoice(null);setGalleryPick(null);setGalleryColor('');}}/>
-              <div className="input-label">Brand</div><input type="text" value={brand} onChange={e=>setBrand(e.target.value)} placeholder="RADO / SEIKO / Longines ..." />
+{conditionPanel}
+<div className="sttl">出品価格</div>
+                {priceRec&&<PriceButtons rec={priceRec} cond={cond} choice={priceChoice} edited={priceEdited} cost={stock.cost}
+                  onChoose={(choice,usd)=>{setPriceChoice(choice);setPriceEdited(false);setListPriceUsd(String(usd));}}/>}
+              <label className="input-label">出品価格（ドル・任意）<input id="price" type="text" inputMode="decimal" value={listPriceUsd} onChange={e=>{setListPriceUsd(e.target.value);setPriceEdited(true);setPriceChoice(null);}}/></label>
+              <label className="input-label">管理番号（オークレボ）<input id="number" type="text" value={revoId} onChange={e=>setRevoId(e.target.value)} onBlur={()=>setRevoId(normalizeRevoId(revoId))}/></label>
+              {stock.mismatch&&<div className="warning">{stock.mismatch}</div>}
+                <label>Best Offer　<select value={bestOffer} onChange={e=>setBestOffer(e.target.value)}>
+                  <option value="">未選択</option><option>あり</option><option>なし</option>
+                </select></label>
+              <div style={{display:'grid',gap:7,fontSize:14,lineHeight:1.5,margin:'8px 0'}}>
+                {stock.warn&&<div style={{color:'var(--mut)'}}>ebay-calc の管理番号が半角・空白なしになっていません（実費取込の照合に響きます）</div>}
+                {stock.stored&&<div>原価は仮（送料などがまだ入っていないことがあります）</div>}
+                {stock.mismatch?<b>原価不明</b>:stock.manual?<label>原価（円・手入力）<input id="cost" type="text" inputMode="numeric" value={costManual} onChange={e=>setCostManual(e.target.value)}/></label>
+                  :<b>原価 {stock.cost.toLocaleString('ja-JP')}円（ebay-calc）</b>}
+                <OfferDetails info={offerInfo(listPriceUsd,stock.cost)} cost={stock.cost}/>
+              </div>
+            <Fold name="brand" label="ブランド・型番を手で直す" {...foldProps}>
+              <div className="input-label">Brand</div><input id="brandInput" type="text" value={brand} onChange={e=>setBrand(e.target.value)} placeholder="RADO / SEIKO / Longines ..." />
               <div className="input-label">Line / SubModel</div><input type="text" value={model} onChange={e=>setModel(e.target.value)} placeholder="DiaStar" />
               <div className="input-label">Reference Number</div><input type="text" value={wRefNumber} onChange={e=>setWRefNumber(e.target.value)} />
+            </Fold>
               {stockItemId!=null&&<div>
                 {hasNo(linkedItem?.galleryNo)&&<button className="btn bsm" onClick={useSheetCard}>利益計算シートの No. を使う</button>}
                 <button className="btn bsm" onClick={()=>{if(confirm('利益計算シートとのつながりを外しますか？')) patchCurrent(null,true);}}>利益計算シートとのつながりを外す</button>
               </div>}
-              <label className="input-label">管理番号（オークレボ）<input type="text" value={revoId} onChange={e=>setRevoId(e.target.value)} onBlur={()=>setRevoId(normalizeRevoId(revoId))}/></label>
-              <label className="input-label">出品価格（ドル・任意）<input type="text" inputMode="decimal" value={listPriceUsd} onChange={e=>{setListPriceUsd(e.target.value);setPriceEdited(true);setPriceChoice(null);}}/></label>
-              <div style={{display:'grid',gap:7,fontSize:12,lineHeight:1.5,margin:'8px 0'}}>
-                {stock.warn&&<div style={{color:'var(--mut)'}}>ebay-calc の管理番号が半角・空白なしになっていません（実費取込の照合に響きます）</div>}
-                {stock.stored&&<div>原価は仮（送料などがまだ入っていないことがあります）</div>}
-                {stock.mismatch?<b>原価不明</b>:stock.manual?<label>原価（円・手入力）<input type="text" inputMode="numeric" value={costManual} onChange={e=>setCostManual(e.target.value)}/></label>
-                  :<b>原価 {stock.cost.toLocaleString('ja-JP')}円（ebay-calc）</b>}
-                {priceRec&&<PriceButtons rec={priceRec} cond={cond} choice={priceChoice} edited={priceEdited} cost={stock.cost}
-                  onChoose={(choice,usd)=>{setPriceChoice(choice);setPriceEdited(false);setListPriceUsd(String(usd));}}/>}
-                <OfferDetails info={offerInfo(listPriceUsd,stock.cost)} cost={stock.cost}/>
-                <label>Best Offer　<select value={bestOffer} onChange={e=>setBestOffer(e.target.value)}>
-                  <option value="">未選択</option><option>あり</option><option>なし</option>
-                </select></label>
-              </div>
+          </>)}
+          {section(2,'写真',photos.length+'枚',photoPanel)}
+          {section(3,'タイトル',confirmedEbayTitle||(titleCandidates.length||finalTitleInput?'確定がまだ':'まだ作っていません'),<>
+            <div className="sec">
+              <div className="input-label">先頭修飾語</div><div className="chklist">{WATCH_MODIFIERS.map(x=><div key={x.key} className={`chkbtn ${wModifier===x.key?'on':''}`} onClick={()=>setWModifier(x.key)}><span className="dot" />{x.label}</div>)}</div>
+              {wModifier==='vintageYear'&&<input type="text" value={wModifierYear} onChange={e=>setWModifierYear(e.target.value)} placeholder="1970s" style={{marginTop:7}} />}
+              <div className="input-label">Accessories（タイトル w/）</div><div className="chklist">{WATCH_ACCESSORIES.map(x=><div key={x} className={`chkbtn ${wAccessories.includes(x)?'on':''}`} onClick={()=>toggleWatchAccessory(x)}><span className="dot" />{x}</div>)}</div>
               <div className="input-label" style={{marginTop:8}}>特徴ワード（自由入力）</div><input type="text" value={wFeature} onChange={e=>setWFeature(e.target.value)} placeholder="5 Colors Change Belts" />
               <div className="input-label">サイズ</div><div className="chklist">{WATCH_SLOT_PRESETS.size.map(x=><div key={x} className={`chkbtn ${wSlotSize===x?'on':''}`} onClick={()=>setWSlotSize(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotSize} onChange={e=>setWSlotSize(e.target.value)} onBlur={()=>setWSlotSize(p=>normalizeMm(p))} placeholder="28（mmは省略可）" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>ダイアル色</div><div className="chklist">{WATCH_SLOT_PRESETS.dial.map(x=><div key={x} className={`chkbtn ${wSlotDial===x?'on':''}`} onClick={()=>setWSlotDial(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotDial} onChange={e=>setWSlotDial(e.target.value)} placeholder="Gold Dial" style={{marginTop:4}} />
+              <div className="input-label">Movement</div><div className="chklist">{WATCH_MOVEMENTS.map(x=><div key={x} className={`chkbtn ${wMovement===x?'on':''}`} onClick={()=>setWMovement(x)}><span className="dot" />{x}</div>)}</div>
+              <div className="input-label">Gender</div><div className="chklist">{WATCH_GENDERS.map(x=><div key={x} className={`chkbtn ${wGender===x?'on':''}`} onClick={()=>setWGender(x)}><span className="dot" />{x}</div>)}</div>
+            <Fold name="words" label="ほかの言葉を足す" {...foldProps}>
               <div className="input-label" style={{marginTop:8}}>防水性能</div><div className="chklist">{WATCH_SLOT_PRESETS.water.map(x=><div key={x} className={`chkbtn ${wSlotWater===x?'on':''}`} onClick={()=>setWSlotWater(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotWater} onChange={e=>setWSlotWater(e.target.value)} placeholder="100m" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>素材</div><div className="chklist">{WATCH_SLOT_PRESETS.material.map(x=><div key={x} className={`chkbtn ${wSlotMaterial===x?'on':''}`} onClick={()=>setWSlotMaterial(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotMaterial} onChange={e=>setWSlotMaterial(e.target.value)} placeholder="Stainless Steel" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>機能</div><div className="chklist">{WATCH_SLOT_PRESETS.function.map(x=><div key={x} className={`chkbtn ${wSlotFunction===x?'on':''}`} onClick={()=>setWSlotFunction(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotFunction} onChange={e=>setWSlotFunction(e.target.value)} placeholder="Chronograph" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>装飾</div><div className="chklist">{WATCH_SLOT_PRESETS.decoration.map(x=><div key={x} className={`chkbtn ${wSlotDecoration===x?'on':''}`} onClick={()=>setWSlotDecoration(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotDecoration} onChange={e=>setWSlotDecoration(e.target.value)} placeholder="Diamonds" style={{marginTop:4}} />
-              <div className="input-label">Movement</div><div className="chklist">{WATCH_MOVEMENTS.map(x=><div key={x} className={`chkbtn ${wMovement===x?'on':''}`} onClick={()=>setWMovement(x)}><span className="dot" />{x}</div>)}</div>
-              <div className="input-label">Gender</div><div className="chklist">{WATCH_GENDERS.map(x=><div key={x} className={`chkbtn ${wGender===x?'on':''}`} onClick={()=>setWGender(x)}><span className="dot" />{x}</div>)}</div>
               <div className="input-label">Serial Number</div><input type="text" value={wSerial} onChange={e=>setWSerial(e.target.value)} />
-              <button className="btn bprim bfull" onClick={handleGenTitle} style={{marginTop:12}}>タイトルを組み立てる</button>
+            </Fold>
+              <button id="build" className="btn bprim bfull" onClick={handleGenTitle} style={{marginTop:12}}>タイトルを組み立てる</button>
               {titleTools}
-              <div className="input-label">確定タイトル入力欄</div><div className="final-title-box"><div className="spec-input-wrap" style={{flex:1,minWidth:0}}><input type="text" value={finalTitleInput} onChange={e=>{setFinalTitleInput(e.target.value);setFinalTitleConfirmed(false);}} style={{borderColor:'var(--acc)'}}/><button type="button" className={`spec-copy-btn ${finalTitleCopied?'done':''}`} onClick={handleCopyFinalTitle}>{finalTitleCopied?'✓':'⧉'}</button></div><button className="btn bprim bsm" onClick={handleConfirmTitle}>確定</button></div>
+              <div className="input-label">確定タイトル入力欄　<span style={{color:finalTitleInput.length>80?"var(--red)":undefined}}>{finalTitleInput.length}／80字</span></div><div className="final-title-box"><div className="spec-input-wrap" style={{flex:1,minWidth:0}}><input id="final" type="text" value={finalTitleInput} onChange={e=>{setFinalTitleInput(e.target.value);setFinalTitleConfirmed(false);}} style={{borderColor:'var(--acc)'}}/><button title="コピー" type="button" className={`spec-copy-btn ${finalTitleCopied?'done':''}`} onClick={handleCopyFinalTitle}>{finalTitleCopied?'✓':'⧉'}</button></div><button className="btn bprim bsm" onClick={handleConfirmTitle}>確定</button></div>
             </div>
+            <Fold name="example" label="タイトルの並びの例" {...foldProps}>
+          {isWatch&&<div className="sec">
+            <div className="sttl">タイトル構成の例（80文字ルール）</div>
+            <div style={{display:'flex',flexWrap:'wrap',gap:6,marginBottom:6}}>
+              {[
+                ['先頭修飾語','Vintage'],
+                ['コンディション+付属品','[Exc+5 w/Box]'],
+                ['Brand','SEIKO'],
+                ['Line/SubModel','5'],
+                ['RefNumber','6309-7040'],
+                ['可変枠',"42mm Black Dial Diver's"],
+                ['Movement','Auto'],
+                ['Gender',"Men's"],
+                ['(固定)','Watch'],
+              ].map(([label,val],i)=>(
+                <div key={i} style={{display:'flex',flexDirection:'column',alignItems:'center',padding:'4px 8px',border:'1px solid var(--bdr)',borderRadius:6,background:'var(--bg)'}}>
+                  <span style={{fontSize:14,color:'var(--mut)',marginBottom:2,whiteSpace:'normal'}}>{label}</span>
+                  <span style={{fontSize:14,fontFamily:'var(--mono)',fontWeight:600}}>{val}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{fontSize:14,color:'var(--mut)'}}>例：Vintage [Exc+5 w/Box] SEIKO 5 6309-7040 42mm Black Dial Diver's Auto Men's Watch（80文字）</div>
+          </div>}
+            </Fold>
+          </>)}
+          {section(4,'状態の説明',(WATCH_CASE_OPTS.find(o=>o.val===wCaseChoice)?.jp||'基本文なし')+(wReadOn?' ・ READ あり':''),<>
+              <div className="chklist"><div className={`chkbtn ${wReadOn?'on':''}`} onClick={()=>setWReadOn(p=>!p)}><span className="dot" />READ</div></div>
+              {wReadOn && <ReadEditor getWarning={readWarning} extras={wReadExtras} refs={['Case','Crystal','Belt','Functional','Bundled Items','なし']} onAdd={()=>addReadExtra(setWReadExtras)} onUpdate={(id,f,v)=>updateExtra(setWReadExtras,id,f,v)} onRemove={id=>removeExtra(setWReadExtras,id)} onChat={()=>handleChatRead(wReadExtras)} />}
             <div className="sec"><div className="sttl">Appearance</div>
               <div className="wsub">
                 <div className="wsub-ttl">Case</div>
@@ -3778,6 +4056,10 @@ Style: choose from the allowed values only. Never use words from the model name.
                 <ExtraEditor extras={wBeltExtras} onAdd={()=>addExtra(setWBeltExtras)} onUpdate={(id,f,v)=>updateExtra(setWBeltExtras,id,f,v)} onRemove={id=>removeExtra(setWBeltExtras,id)} onChat={()=>handleChatAppearance(wBeltExtras)} presets={WATCH_BELT_PRESETS} onAddPreset={p=>addPresetExtra(setWBeltExtras,p)}/>
               </div>
             </div>
+            <div className="sec"><div className="sttl">Functional</div><div className={`fopt ${wFuncDef?'on':''}`} onClick={()=>setWFuncDef(p=>!p)}>✓ It works properly.</div><ExtraEditor extras={wFuncExtras} onAdd={()=>addExtra(setWFuncExtras)} onUpdate={(id,f,v)=>updateExtra(setWFuncExtras,id,f,v)} onRemove={id=>removeExtra(setWFuncExtras,id)} onChat={()=>handleChatFunctional(wFuncExtras)} presets={WATCH_FUNC_PRESETS} onAddPreset={p=>addPresetExtra(setWFuncExtras,p)}/></div>
+          </>)}
+          {section(5,'付属品とベルト',(wBundles.length+splitWatchBundleOther(wBundleOther).length)+'点 ・ '+(wBeltFree?'Free':wBeltSizeCm?wBeltSizeCm+'cm':'長さ未入力'),<>
+            <div className="sec"><div className="sttl">Bundled Items</div><div className="bgrid">{WATCH_BUNDLE_LIST.map(x=><div key={x} className={`bi ${wBundles.includes(x)?'on':''}`} onClick={()=>toggleWatchBundle(x)}><input type="checkbox" readOnly checked={wBundles.includes(x)}/><span className="bilbl"><b>{WATCH_BUNDLE_LABELS_JP[x]}</b> <small>{x}</small></span></div>)}</div>{wBundles.includes('Extra Links') && <><div className="input-label" style={{marginTop:8}}>予備コマの数（空欄なら数なしで表示）</div><input type="text" value={wExtraLinksCount} onChange={e=>setWExtraLinksCount(e.target.value)} placeholder="2" style={{width:80}} /></>}<div className="input-label" style={{marginTop:8}}>その他（カンマ区切りで自由入力）</div><input type="text" value={wBundleOther} onChange={e=>setWBundleOther(e.target.value)} placeholder="Extra Winder, Spare Pin" /></div>
             <div className="sec">
               <div className="sttl">Belt Size</div>
               <div className="chklist"><div className={`chkbtn ${wBeltFree?'on':''}`} onClick={()=>setWBeltFree(p=>!p)}><span className="dot" />Free</div></div>
@@ -3785,11 +4067,10 @@ Style: choose from the allowed values only. Never use words from the model name.
               <input type="text" value={wBeltSizeCm} onChange={e=>setWBeltSizeCm(e.target.value)} onBlur={()=>setWBeltSizeCm(p=>normalizeBeltSizeCm(p))} placeholder="16.5" style={{marginTop:4}} />
               <div className="note">cm単位。未入力＝Free / 数値のみ＝実寸表記 / Free＋数値＝「Free (MAX ○cm / ○inch)」</div>
               <div className="note" style={{marginTop:4,color:'var(--acc)'}}>
-                <span style={{whiteSpace:'nowrap'}}>出力プレビュー：{formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})}<button type="button" className={`spec-copy-btn ${beltSizeCopied?'done':''}`} style={{position:'static',transform:'none',display:'inline-flex',verticalAlign:'middle',marginLeft:6,width:'auto',minWidth:24,padding:'0 5px'}} title="Belt Sizeをコピー" onClick={()=>copyText(formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})).then(()=>{setBeltSizeCopied(true);setTimeout(()=>setBeltSizeCopied(false),2500);})}>{beltSizeCopied?'コピー済み':'⧉'}</button></span>
+                <span style={{whiteSpace:'normal'}}>出力プレビュー：{formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})}<button type="button" className={`spec-copy-btn ${beltSizeCopied?'done':''}`} style={{position:'static',transform:'none',display:'inline-flex',verticalAlign:'middle',marginLeft:6,width:'auto',minWidth:32,padding:'0 5px'}} title="Belt Sizeをコピー" onClick={()=>copyText(formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})).then(()=>{setBeltSizeCopied(true);setTimeout(()=>setBeltSizeCopied(false),2500);})}>{beltSizeCopied?'コピー済み':'⧉'}</button></span>
               </div>
             </div>
-            <div className="sec"><div className="sttl">Functional</div><div className={`fopt ${wFuncDef?'on':''}`} onClick={()=>setWFuncDef(p=>!p)}>✓ It works properly.</div><ExtraEditor extras={wFuncExtras} onAdd={()=>addExtra(setWFuncExtras)} onUpdate={(id,f,v)=>updateExtra(setWFuncExtras,id,f,v)} onRemove={id=>removeExtra(setWFuncExtras,id)} onChat={()=>handleChatFunctional(wFuncExtras)} presets={WATCH_FUNC_PRESETS} onAddPreset={p=>addPresetExtra(setWFuncExtras,p)}/></div>
-            <div className="sec"><div className="sttl">Bundled Items</div><div className="bgrid">{WATCH_BUNDLE_LIST.map(x=><div key={x} className={`bi ${wBundles.includes(x)?'on':''}`} onClick={()=>toggleWatchBundle(x)}><input type="checkbox" readOnly checked={wBundles.includes(x)}/><span className="bilbl">{x}{WATCH_BUNDLE_LABELS_JP[x]?`（${WATCH_BUNDLE_LABELS_JP[x]}）`:''}</span></div>)}</div>{wBundles.includes('Extra Links') && <><div className="input-label" style={{marginTop:8}}>予備コマの数（空欄なら数なしで表示）</div><input type="text" value={wExtraLinksCount} onChange={e=>setWExtraLinksCount(e.target.value)} placeholder="2" style={{width:80}} /></>}<div className="input-label" style={{marginTop:8}}>その他（カンマ区切りで自由入力）</div><input type="text" value={wBundleOther} onChange={e=>setWBundleOther(e.target.value)} placeholder="Extra Winder, Spare Pin" /></div>
+          </>)}
           </>}
 
         </div>
@@ -3797,50 +4078,36 @@ Style: choose from the allowed values only. Never use words from the model name.
 
       {/* ── Right panel ── */}
       <div className="rpanel">
-        <div className="rtabs">
-          {[['html',' HTML'],['preview','プレビュー']].map(([id,lbl])=>(
-            <div key={id} className={`rtab ${rtab===id?'on':''}`} onClick={()=>setRtab(id)}>{lbl}</div>
-          ))}
-        </div>
-        <div className="rcontent">
-
-          {rtab==='html'&&(
+        {isWatch&&<div className="rtabs">
+          {[['spec','eBayの項目'],['desc','説明文']].map(([id,label])=>
+            <button key={id} className={'rtab '+(rtab===id?'on':'')} onClick={()=>setRtab(id)}>{label}</button>)}
+        </div>}
+        <div className="rcontent" key={isWatch?rtab:'camera'}>
+          {isWatch&&rtab==='spec'?itemSpecificsChatPanel:(
             <div className="html-area">
-              {itemSpecificsChatPanel}
               <div style={{display:'flex',justifyContent:'flex-end',alignItems:'center',gap:8,flexShrink:0,marginTop:12}}>
-                {genBusy&&<span style={{display:'flex',alignItems:'center',gap:5,color:'var(--mut)',fontSize:12}}><span className="spin"></span>AI処理中...</span>}
-                <button className="btn bprim" onClick={handleGenerate} disabled={genBusy}>🤖 HTML生成</button>
-                {isWatch&&<button className="btn bblu" disabled={!!readyReasons.length} onClick={handleReady}>作成準備完了</button>}
+                {genBusy&&<span style={{display:'flex',alignItems:'center',gap:5,color:'var(--mut)',fontSize:14}}><span className="spin"></span>AI処理中...</span>}
+                <button className="btn bprim" onClick={handleGenerate} disabled={genBusy}>説明文（HTML）を作る</button>
               </div>
-              {isWatch&&!wBeltFree&&!wBeltSizeCm&&<div>ベルトの長さがまだです</div>}
-              {isWatch&&readyReasons.length>0&&<div style={{color:'var(--red)',fontSize:12,flexShrink:0}}>
-                {readyReasons.map(msg=><div key={msg}>{msg}</div>)}
-              </div>}
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0}}>
-                <span style={{fontSize:11,color:'var(--mut)'}}>eBayの説明欄（HTMLモード）に貼り付け</span>
+                <span style={{fontSize:14,color:'var(--mut)'}}>eBayの説明欄（HTMLモード）に貼り付け</span>
                 <div style={{display:'flex',gap:7,alignItems:'center'}}>
                   {copied&&<span className="ok">✓ コピー完了</span>}
                   <button className="btn bblu bsm" onClick={handleCopy} disabled={!html}>📋 コピー</button>
                 </div>
               </div>
-              {html
-                ?<div className="hout">{html}</div>
-                :<div className="empty" style={{flex:1}}><div style={{fontSize:28,marginBottom:8}}>💻</div><h3>HTMLが未生成</h3><p style={{fontSize:11,marginTop:4}}>左のフォームを入力して<br/>「HTML生成」を押してください</p></div>
-              }
-            </div>
-          )}
-
-          {rtab==='preview'&&(
             <div style={{height:'78vh',display:'flex',flexDirection:'column'}}>
               {html
                 ? <iframe title="preview" srcDoc={html} style={{height:'100%',width:'100%',border:'1px solid var(--bdr)',borderRadius:7,background:'#fff'}} />
-                : <div className="empty" style={{flex:1}}><div style={{fontSize:28,marginBottom:8}}>💻</div><h3>HTMLが未生成</h3><p style={{fontSize:11,marginTop:4}}>左のフォームを入力して<br/>「HTML生成」を押してください</p></div>
+                : <div className="empty" style={{flex:1}}><div style={{fontSize:28,marginBottom:8}}>💻</div><h3>HTMLが未生成</h3><p style={{fontSize:14,marginTop:4}}>「説明文（HTML）を作る」を押してください</p></div>
               }
             </div>
+            <Fold name="source" label="HTML の文を見る" {...foldProps}><div className="hout">{html}</div></Fold>
+            </div>
           )}
-
         </div>
       </div>
+      </main>
     </div>
   );
 }
