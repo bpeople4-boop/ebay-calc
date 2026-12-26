@@ -241,7 +241,13 @@ async function ebayFetchActiveListings(accessToken) {
     });
     const payload = await res.json().catch(()=>({}));
     if (!res.ok) throw new Error(`Trading API error: ${res.status}`);
-    return payload.data || "";
+    const data=payload.data;
+    if(typeof data!=="string"||!data.trim()) throw Error("出品の返事が空です");
+    const doc=new DOMParser().parseFromString(data,"text/xml");
+    const ack=Array.from(doc.getElementsByTagName("*")).find(n=>n.localName==="Ack")?.textContent.trim();
+    if(doc.querySelector("parsererror")||!["Success","Warning"].includes(ack))
+      throw Error("出品を取得できませんでした（"+(ack||"XML エラー")+"）");
+    return data;
   };
   const firstPageXml = await fetchPage(1);
   const doc = new DOMParser().parseFromString(firstPageXml, "text/xml");
@@ -344,6 +350,7 @@ const parseActiveListingsXml = (xml) => {
     const priceNode = getUsdPriceNode(item);
     return {
       itemId: xmlText(item, "ItemID"),
+      sku: xmlText(item, "SKU"),
       title: xmlText(item, "Title"),
       salePrice: xmlNum(priceNode?.textContent || "", ""),
       saleShipping: xmlNum(xmlText(shippingOptions, "ShippingServiceCost"), "0"),
@@ -822,7 +829,109 @@ function newItemDefaults(settings,category) {
   };
 }
 
-function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListingRefresh }) {
+const urlItemNo=url=>String(url??"").match(/\/itm\/(?:[^/?#]+\/)?(\d{9,})(?=[/?#]|$)/)?.[1]||"";
+const listingLinked=i=>i.ebayListingLinked&&!i.ebaySynced;
+const representative=i=>!i.bundleGroupId||i.isBundleLeader;
+const refreshTarget=i=>listingLinked(i)&&i.status==="unsold"&&representative(i);
+// null は食い違い。番号なしの "" と区別する。
+function itemNo(item){
+  const url=urlItemNo(item.ebayUrl);
+  const linked=listingLinked(item)?String(item.ebayListingItemId||""):"";
+  return url&&linked&&url!==linked?null:url||linked;
+}
+function clearOrderListing(item){
+  return item.ebayListingItemId&&String(item.ebayListingItemId)===urlItemNo(item.ebayUrl)
+    ? {} : {ebayUrl:"",ebayTitle:""};
+}
+function sku7(value){
+  const n=revoNumber(value);
+  return /^\d{7}$/.test(n)?n:"";
+}
+function productSkus(item,items){
+  const members=item.bundleGroupId?items.filter(i=>i.bundleGroupId===item.bundleGroupId&&i.id!==item.id):[];
+  return [...new Set([item,...members].map(i=>sku7(i.auctRevoId)).filter(Boolean))];
+}
+function skuMismatch(sku,numbers){
+  const n=sku7(sku);
+  return n&&numbers.length&&!numbers.includes(n)?"SKU（"+n+"）とオークレボの番号（"+numbers.join("、")+"）が違います":"";
+}
+const sheetNumbers=items=>items.map(i=>i.managementNumber).join("、");
+function planListingRefresh(item,items,listings){
+  const no=itemNo(item);
+  if(no===null) return {message:"URL の番号と、結んだ番号が違います。出品紐付けを解除して結び直してください"};
+  const duplicates=no?items.filter(i=>i.id!==item.id&&refreshTarget(i)&&itemNo(i)===no):[];
+  if(duplicates.length) return {message:"同じ出品に結ばれています（シートの番号："+sheetNumbers([item,...duplicates])+"）。どちらかの出品紐付けを解除してください"};
+  const listing=no&&listings.find(l=>String(l.itemId)===no);
+  if(!listing) return {message:"出品が見つかりません。出し直したなら、出品紐付けを解除して結び直してください"};
+  const mismatch=skuMismatch(listing.sku,productSkus(item,items));
+  return {listing,message:mismatch?"出品の "+mismatch:""};
+}
+
+function useListingRefresh(form,items,ebayAuth,apply){
+  const [refreshing,setRefreshing]=useState(false);
+  const current=useRef(null);
+  React.useLayoutEffect(()=>{
+    current.current={form,items,apply};
+    return ()=>{current.current=null;};
+  });
+  const handleListingRefresh=async()=>{
+    setRefreshing(true);
+    let listings;
+    try{
+      if(!ebayAuth?.accessToken||!(ebayAuth.tokenExpiry>Date.now())) throw Error();
+      const pages=await ebayFetchActiveListings(ebayAuth.accessToken);
+      listings=pages.flatMap(parseActiveListingsXml);
+    }catch{
+      if(current.current) alert("eBay の出品を取れませんでした。何も変えていません");
+      return;
+    }finally{
+      if(current.current) setRefreshing(false);
+    }
+    // 編集対象が変わるとフォームの key が変わり、古い参照は破棄される。
+    const latest=current.current;
+    if(!latest||latest.form.id!==form.id) return;
+    const {listing,message}=planListingRefresh(latest.form,latest.items,listings);
+    if(listing) latest.apply(listing,latest.form);
+    if(message) alert(message);
+  };
+  return {refreshing,handleListingRefresh};
+}
+
+function planLinkCandidates(target,items,activeIds,otherIds,loaded){
+  const no=String(target.itemId||""), sku=sku7(target.sku), title=target.title?.trim();
+  const rows=items.filter(i=>!i.isJunk&&!i.ebaySynced&&representative(i)&&["unlisted","unsold"].includes(i.status))
+    .map(item=>{
+      const number=itemNo(item), numbers=productSkus(item,items);
+      const exact=!!no&&number===no;
+      const free=number!==null&&(!number||exact||(!activeIds.has(number)&&!otherIds.has(number)));
+      const allowed=free||!target.usSite;
+      return {item,number,numbers,exact,free,bySku:allowed&&!!sku&&numbers.includes(sku),
+        byTitle:allowed&&!!title&&title===item.ebayTitle?.trim()};
+    });
+  const exact=rows.filter(r=>r.exact), bySku=rows.filter(r=>r.bySku);
+  const matches=rows.filter(r=>r.exact||r.bySku);
+  const top=exact.length?exact:target.usSite&&loaded?bySku:[];
+  const conflict=exact.length&&bySku.length&&!exact.some(r=>r.bySku);
+  const undecided=conflict?matches:top.length>1?top:[];
+  const green=undecided.length?null:top[0];
+  const details=new Map();
+  for(const r of rows){
+    const questions=[];
+    if(matches.length&&!r.exact&&!r.bySku)
+      questions.push("番号の合う商品はシートの番号 "+sheetNumbers(matches.map(m=>m.item))+" です。"+r.item.managementNumber+" に結びますか");
+    const mismatch=skuMismatch(sku,r.numbers);
+    if(mismatch) questions.push(mismatch+"。結びますか");
+    const display=r.number===null?"URL "+urlItemNo(r.item.ebayUrl)+"・結んだ番号 "+r.item.ebayListingItemId:r.number;
+    if(target.usSite&&!r.free) questions.push("この商品は別の出品（"+display+"）に結ばれています。結びますか");
+    const rank=r===green||undecided.includes(r)?0:r.bySku&&(!loaded||!target.usSite)?1:
+      !green&&!undecided.length&&r.byTitle?2:3;
+    const badge=r===green?"✓ 番号が一致":rank===1?"SKU は一致・見て確かめて":rank===2?"タイトルだけ一致":"";
+    details.set(r.item.id,{rank,badge,display,numbers:r.numbers,question:questions.join("\n")});
+  }
+  return {details,green:green?.item,undecided:undecided.map(r=>r.item)};
+}
+
+function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, ebayAuth, onListingRefresh }) {
   const isBundleMember = !!(initial.bundleGroupId && !initial.isBundleLeader);
   const [form, setForm] = useState({
     ...newItemDefaults(settings,initial.category || ""),
@@ -959,6 +1068,7 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListi
         actualEbayFeeUSD:"", actualPromoFeeUSD:"",
         exchangeRate: p.exchangeRate, // 為替は設定値に戻さずそのまま
         exchangeRateLocked: false,
+        ...clearOrderListing(p),
         ebaySynced: false,
         rateNotFetched: false,
         ebayOrderId: "",
@@ -1015,10 +1125,7 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListi
   const linkBg = isLinked ? "#f0fdf4" : isSynced ? "#f3f4f6" : undefined;
   const linkBadge = isLinked ? "●" : isSynced ? "●" : undefined;
   const linkColor = isLinked ? "#15803d" : isSynced ? "#6b7280" : undefined;
-  const handleListingRefresh = () => {
-    const patch = onListingRefresh?.(form);
-    if (patch) setForm(p => ({ ...p, ...patch }));
-  };
+  const {refreshing,handleListingRefresh}=useListingRefresh(form,allItems,ebayAuth,onListingRefresh);
   const ProfitBar = ({ label, calc, highlight }) => (
     <div style={{ ...cardS({ marginBottom:8, padding:14 }), borderColor:`${pColor(calc.profitRate)}40`, background: highlight ? `${pColor(calc.profitRate)}08` : pBg(calc.profitRate) }}>
       {label && <div style={{ fontFamily:C.jp, fontSize:11, fontWeight:700, color:C.muted, marginBottom:10, letterSpacing:"0.06em" }}>{label}</div>}
@@ -1217,7 +1324,7 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, onListi
             <span style={lblS()}>プロモーション（%）</span>
             <div style={{ display:"flex", gap:6, alignItems:"center" }}>
               <input style={inpS({ flex:1, background:isLinked ? "#f0fdf4" : undefined, MozAppearance:"textfield", WebkitAppearance:"none" })} type="number" value={form.promotionRate} onChange={isLinked ? undefined : set("promotionRate")} readOnly={isLinked} />
-              {isLinked && <button type="button" onClick={handleListingRefresh} style={btnS("ghost",{fontSize:11,padding:"4px 8px",flexShrink:0})}>更新</button>}
+              {isLinked && <button type="button" disabled={refreshing} onClick={handleListingRefresh} style={btnS("ghost",{fontSize:11,padding:"4px 8px",flexShrink:0})}>{refreshing?"取得中…":"更新"}</button>}
             </div>
           </div>
           <div style={{ minWidth:0 }}>
@@ -1748,7 +1855,7 @@ function MiniCalc({ settings, onSettingsChange, ebayAuth, onEbayAuthChange, onCl
 // ═══════════════════════════════════════════════════════════════
 // BundleEditForm（まとめ売り編集フォーム）
 // ═══════════════════════════════════════════════════════════════
-function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, settings, allItems, onAddMember, onListingRefresh }) {
+function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, settings, allItems, onAddMember, ebayAuth, onListingRefresh }) {
   const allMembers = [leader, ...members];
   const combinedName = allMembers.map(i => i.productName || "—").join(" + ");
 
@@ -1870,6 +1977,7 @@ function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, setting
         saleDate:"", salePrice:"", saleShipping:"",
         actualEbayFeeUSD:"", actualPromoFeeUSD:"",
         exchangeRateLocked: false,
+        ...clearOrderListing({...leader,...p}),
         ebaySynced: false,
         rateNotFetched: false,
         ebayOrderId: "",
@@ -1921,10 +2029,7 @@ function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, setting
   const needsFeeCheck = (form.status==="sold"||form.status==="returned") && +form.salePrice > 0;
   const actualEbayFeeRequired = !form.ebaySynced && leader.id && needsFeeCheck && !form.actualEbayFeeUSD;
   const feeError = needsFeeCheck && !form.ebaySynced && (!form.actualEbayFeeUSD || form.actualPromoFeeUSD==="" || form.actualPromoFeeUSD==null);
-  const handleListingRefresh = () => {
-    const patch = onListingRefresh?.({ ...leader, ...form });
-    if (patch) setForm(p => ({ ...p, ...patch }));
-  };
+  const {refreshing,handleListingRefresh}=useListingRefresh({ ...leader, ...form },allItems,ebayAuth,onListingRefresh);
 
   const handleSave = () => {
     if (feeError) return;
@@ -2129,7 +2234,7 @@ function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, setting
             <span style={lblS()}>プロモーション（%）</span>
             <div style={{ display:"flex", gap:6, alignItems:"center" }}>
               <input style={inpS({ flex:1, background:isLinked ? "#f0fdf4" : undefined, MozAppearance:"textfield", WebkitAppearance:"none" })} type="number" value={form.promotionRate} onChange={isLinked ? undefined : set("promotionRate")} readOnly={isLinked} />
-              {isLinked && <button type="button" onClick={handleListingRefresh} style={btnS("ghost",{fontSize:11,padding:"4px 8px",flexShrink:0})}>更新</button>}
+              {isLinked && <button type="button" disabled={refreshing} onClick={handleListingRefresh} style={btnS("ghost",{fontSize:11,padding:"4px 8px",flexShrink:0})}>{refreshing?"取得中…":"更新"}</button>}
             </div>
           </div>
           <div style={{ minWidth:0 }}>
@@ -2320,6 +2425,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   const [listingImageMap, setListingImageMap] = useState({});
   const [activeListings, setActiveListings] = useState([]);
   const [listingError, setListingError] = useState("");
+  const [bulkResult,setBulkResult]=useState("");
   const [localItems, setLocalItems] = useState(items);
   useEffect(() => { setLocalItems(items); }, [items]);
   const [txMap,    setTxMap]    = useState({});
@@ -2355,7 +2461,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
         const [ordersData, listingXmlPages, fetchedAdRateMap] = await Promise.all([
           ebayFetchOrders(ebayAuth.accessToken),
           ebayFetchActiveListings(ebayAuth.accessToken).catch(e => {
-            setListingError(e.message);
+            setListingError(e.message||"出品を取得できませんでした");
             return [];
           }),
           ebayFetchAdRateMap(ebayAuth.accessToken).catch(() => ({ itemMap: {}, defaultRate: null })),
@@ -2448,6 +2554,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       const priceNode = getUsdPriceNode(item);
       return {
         itemId: xmlText(item, "ItemID"),
+        sku: xmlText(item, "SKU"),
         title: xmlText(item, "Title"),
         salePrice: xmlNum(priceNode?.textContent || "", ""),
         saleShipping: xmlNum(xmlText(shippingOptions, "ShippingServiceCost"), "0"),
@@ -2562,6 +2669,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     const imageUrl = (itemId && orderImages[itemId]) ? orderImages[itemId] : (order.ebayImageUrl || "");
     return {
       orderId: order.orderId, title: line.title || "—",
+      sku: line.sku || "", usSite: (line.listingMarketplaceId || "EBAY_US") === "EBAY_US",
       salePrice, saleShipping, ebayFee, promoFee, allocated, orderNetUSD,
       lineItemId: line.lineItemId || "", lineIndex: idx, lineCount: order._lineCount || 1,
       needsCheck, rowKey: order._rowKey || order.orderId,
@@ -2653,6 +2761,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     if (!window.confirm("紐づけを解除しますか？\n売却情報がリセットされます。")) return;
     const patch = {
       ...appItem,
+      ...clearOrderListing(appItem),
       ebaySynced: false,
       ebayOrderId: "",
       ebayLineItemId: "",
@@ -2723,15 +2832,8 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     setTimeout(() => setToast(""), 3500);
   };
 
-  const findListingLinkedMatch = (parsedOrder) =>
-    localItems.find(i =>
-      i.ebayListingLinked &&
-      !i.ebaySynced &&
-      (
-        (parsedOrder.title && i.ebayTitle && parsedOrder.title.trim() === i.ebayTitle.trim()) ||
-        (parsedOrder.itemId && i.ebayUrl && i.ebayUrl.includes(parsedOrder.itemId))
-      )
-    );
+  const findListingLinkedMatch = order =>
+    localItems.find(i=>listingLinked(i)&&order.itemId&&itemNo(i)===String(order.itemId));
 
   const handleListingLink = (listing, appItem) => {
     if (!listing || !appItem) return;
@@ -2773,6 +2875,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     const patch = {
       ...appItem,
       ebayListingLinked: false,
+      ebayListingItemId: "",
       status: "unlisted",
       ebayImageUrl: "",
       ebayUrl: "",
@@ -2787,17 +2890,18 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   };
 
   const handleLinkedListingBulkRefresh = () => {
-    let count = 0;
-    linkedListingItems.forEach(item => {
-      const listing = activeListings.find(listing =>
-        (listing.itemId && item.ebayUrl && item.ebayUrl.includes(listing.itemId)) ||
-        (listing.title && item.ebayTitle && listing.title.trim() === item.ebayTitle.trim())
-      );
-      if (!listing) return;
-      applyListingPatch(listing, item);
-      count += 1;
-    });
-    showToast(`${count}件更新しました`);
+    if(listingError) return setBulkResult("出品の一覧を取れませんでした。何も変えていません");
+    const targets=localItems.filter(refreshTarget), messages=[];
+    let count=0;
+    for(const item of targets){
+      const {listing,message}=planListingRefresh(item,localItems,activeListings);
+      if(listing){
+        applyListingPatch(listing,item);
+        count++;
+      }
+      if(message) messages.push("シートの番号 "+item.managementNumber+"："+message);
+    }
+    setBulkResult(["更新"+count+"件・変えなかった"+(targets.length-count)+"件",...messages].join("\n"));
   };
 
   const tabS = (active, large) => ({
@@ -2818,29 +2922,25 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   );
   const Thumb = ({ src }) => src ? <img src={src} alt="" style={imgBoxS}/> : <EmptyImage />;
   const newestFirst = (a, b) => String(b.createdAt || b.id || "").localeCompare(String(a.createdAt || a.id || ""), undefined, { numeric:true });
-  const orderCandidateMatches = (parsedOrder, item) =>
-    (parsedOrder.title && item.ebayTitle && parsedOrder.title.trim() === item.ebayTitle.trim()) ||
-    (parsedOrder.itemId && item.ebayUrl && item.ebayUrl.includes(parsedOrder.itemId));
-  const listingCandidateMatches = (listing, item) =>
-    (listing.title && item.ebayTitle && listing.title.trim() === item.ebayTitle.trim()) ||
-    (listing.itemId && item.ebayUrl && item.ebayUrl.includes(listing.itemId));
-  const sortOrderCandidates = order => {
-    const p = parseOrder(order);
-    return [...candidates].sort((a, b) => {
-      const am = orderCandidateMatches(p, a), bm = orderCandidateMatches(p, b);
-      if (am !== bm) return am ? -1 : 1;
-      return newestFirst(a, b);
-    });
+  const candidateView=(target,visible,order)=>{
+    if(!target) return {list:[]};
+    const activeIds=new Set(activeListings.map(l=>String(l.itemId)));
+    const otherIds=new Set(orderRows.filter(o=>o._rowKey!==order?._rowKey).map(o=>String(o.lineItems?.[o._lineIndex]?.legacyItemId||"")));
+    const {details,green,undecided}=planLinkCandidates(target,localItems,activeIds,otherIds,!listingError);
+    const notice=undecided.length?"番号の合う商品が決まりません（シートの番号："+sheetNumbers(undecided)+"）":
+      green&&!visible.includes(green)?"番号の合う商品はシートの番号 "+green.managementNumber+" です（この候補には出ていません）":"";
+    const list=[...visible].sort((a,b)=>details.get(a.id).rank-details.get(b.id).rank||newestFirst(a,b));
+    return {list,notice,details};
   };
-  const sortListingCandidates = listing =>
-    [...listingCandidates].sort((a, b) => {
-      const am = listingCandidateMatches(listing, a), bm = listingCandidateMatches(listing, b);
-      if (am !== bm) return am ? -1 : 1;
-      return newestFirst(a, b);
-    });
+  const listingView=candidateView(selectedListing&&{...selectedListing,usSite:true},listingCandidates);
+  const selectedLine=selectedOrder?.lineItems?.[selectedOrder._lineIndex];
+  const orderView=candidateView(selectedOrder&&{...parseOrder(selectedOrder),title:selectedLine?.title},candidates,selectedOrder);
 
-  const CandidateCard = ({ item, matched, onClick }) => (
-    <div style={{ borderRadius:12, border:`2px solid ${matched ? C.green : C.border}`, background:matched ? C.greenLo : C.card, overflow:"hidden" }}>
+  const CandidateCard = ({ item, detail, onClick }) => {
+    const {badge,display,numbers,question}=detail;
+    const color=!badge?C.border:detail.rank===0?C.green:C.amber;
+    return (
+    <div style={{ borderRadius:12, border:"2px solid "+color, background:!badge?C.card:detail.rank===0?C.greenLo:C.amberLo, overflow:"hidden" }}>
       <div style={{ width:"100%", aspectRatio:"1/1", background:C.bg, display:"flex", alignItems:"center", justifyContent:"center", overflow:"hidden" }}>
         {(item.ebayImageUrl || item.photos?.[0])
           ? <img src={item.ebayImageUrl || item.photos?.[0]} alt="" style={{ width:"100%", height:"100%", objectFit:"cover" }} />
@@ -2851,12 +2951,23 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
         <div style={{ display:"flex", gap:6, flexWrap:"wrap", alignItems:"center" }}>
           <span style={{ fontFamily:C.num, fontSize:11, color:C.muted }}>管理番号{item.managementNumber}</span>
           <span style={{ fontFamily:C.num, fontSize:11, color:C.muted }}>{yen(item.cost)}</span>
-          {matched && <span style={{ fontSize:10, color:C.green, background:"#fff", padding:"1px 6px", borderRadius:4, fontFamily:C.jp, fontWeight:700 }}>✓ 一致</span>}
+          {badge&&<span style={{fontSize:11,color,fontWeight:700}}>{badge}</span>}
         </div>
-        <button style={{ ...btnS("primary",{fontSize:11,padding:"6px 0",marginTop:8}), width:"100%", justifyContent:"center" }} onClick={onClick}>紐付け</button>
+        <div style={{fontSize:11,lineHeight:1.6,overflowWrap:"anywhere"}}>
+          オークレボの番号 {numbers.join("、")||item.auctRevoId||"なし"}
+          {display&&<div>出品の番号 {display}</div>}
+          {item.salePrice&&<div>出品価格 ${item.salePrice}</div>}
+        </div>
+        <button style={{ ...btnS("primary",{fontSize:11,padding:"6px 0",marginTop:8}), width:"100%", justifyContent:"center" }}
+          onClick={()=>{if(!question||window.confirm(question)) onClick();}}>紐付け</button>
       </div>
     </div>
-  );
+    );
+  };
+
+  const ListingNumbers=({data})=><div style={{fontFamily:C.num,fontSize:11,color:C.muted,overflowWrap:"anywhere",marginTop:4}}>
+    #{data.itemId||"—"}　SKU {data.sku||"なし"}
+  </div>;
 
   const OrderCard = ({ order, linked, onApply, selected, onSelect }) => {
     const p = parseOrder(order);
@@ -2884,6 +2995,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
             この商品：送料 {p.saleShipping !== "" ? `$${p.saleShipping}` : "—"}・手数料 {p.ebayFee !== "" ? `$${p.ebayFee}` : "—"}／注文全体：商品 {order.pricingSummary?.priceSubtotal?.value != null ? `$${order.pricingSummary.priceSubtotal.value}` : "—"}・送料 {order.pricingSummary?.deliveryCost?.value != null ? `$${order.pricingSummary.deliveryCost.value}` : "—"}・手数料 {txMap[order.orderId]?.totalFeeAmount?.value != null ? `$${txMap[order.orderId].totalFeeAmount.value}` : "—"}
             </>}
           </div>}
+          <ListingNumbers data={p}/>
           <div style={{ fontFamily:C.num, fontSize:10, color:C.muted, marginTop:4 }}>#{order.orderId}{p.lineCount > 1 && <span style={{ fontSize:10, color:C.indigo, background:C.indigoLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp, marginLeft:6 }}>まとめ注文 {p.lineIndex + 1}/{p.lineCount}</span>}{p.allocated && <span style={{ fontSize:10, color:C.indigo, background:C.indigoLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp, marginLeft:6 }}>按分</span>}{p.needsCheck.length > 0 && <span style={{ fontSize:10, color:C.red, background:C.redLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp, marginLeft:6 }}>要確認：{p.needsCheck.join("・")}</span>}</div>
         </div>
       </div>
@@ -2905,6 +3017,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
               {!p.isUS && <span style={{ fontSize:10, color:C.indigo, background:C.indigoLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp }}>Net USD</span>}
               {listingLinkedItem && <span style={{ fontSize:10, color:C.indigo, background:C.indigoLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp, fontWeight:700 }}>出品紐付け済み</span>}
             </div>
+            <ListingNumbers data={p}/>
             <div style={{ fontFamily:C.num, fontSize:10, color:C.muted, marginTop:3 }}>#{order.orderId}{p.lineCount > 1 && <span style={{ fontSize:10, color:C.indigo, background:C.indigoLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp, marginLeft:6 }}>まとめ注文 {p.lineIndex + 1}/{p.lineCount}</span>}{p.allocated && <span style={{ fontSize:10, color:C.indigo, background:C.indigoLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp, marginLeft:6 }}>按分</span>}{p.needsCheck.length > 0 && <span style={{ fontSize:10, color:C.red, background:C.redLo, padding:"1px 6px", borderRadius:4, fontFamily:C.jp, marginLeft:6 }}>要確認：{p.needsCheck.join("・")}</span>}</div>
             {linked && linkedItem && (
               <div style={{ marginTop:6, display:"flex", alignItems:"center", gap:6, padding:"5px 8px", background:"#fff", borderRadius:6, border:`1px solid ${C.green}30` }}>
@@ -2953,7 +3066,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
             <span style={{ fontFamily:C.num, fontSize:11, color:C.muted }}>送料 ${listing.saleShipping || "0"}</span>
             <span style={{ fontFamily:C.num, fontSize:11, color:C.muted }}>{listing.listingDate || "日付なし"}</span>
           </div>
-          <div style={{ fontFamily:C.num, fontSize:10, color:C.muted, marginTop:4 }}>#{listing.itemId}</div>
+          <ListingNumbers data={listing}/>
         </div>
       </div>
     );
@@ -2971,7 +3084,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
               <span style={{ fontFamily:C.num, fontSize:11, color:C.muted }}>{listing.listingDate || "日付なし"}</span>
               {alreadyLinked && <span style={{ fontSize:10, color:C.indigo, background:"#fff", padding:"1px 6px", borderRadius:4, fontFamily:C.jp, fontWeight:700 }}>#{alreadyLinked.managementNumber} 紐付け済み</span>}
             </div>
-            <div style={{ fontFamily:C.num, fontSize:10, color:C.muted, marginTop:3 }}>#{listing.itemId}</div>
+            <ListingNumbers data={listing}/>
           </div>
           <button style={btnS("primary",{fontSize:11,padding:"5px 12px",flexShrink:0})}
             onClick={e=>{ e.stopPropagation(); onSelect?.(); }}>選択</button>
@@ -2981,17 +3094,6 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   };
 
   const LinkedListingItemCard = ({ item }) => {
-    const handleRefresh = () => {
-      const listing = activeListings.find(listing =>
-        (listing.itemId && item.ebayUrl && item.ebayUrl.includes(listing.itemId)) ||
-        (listing.title && item.ebayTitle && listing.title.trim() === item.ebayTitle.trim())
-      );
-      if (!listing) {
-        alert("出品データが取得できませんでした");
-        return;
-      }
-      applyListingPatch(listing, item);
-    };
     return (
     <div style={{ border:`1px solid ${C.green}40`, borderLeft:`4px solid ${C.green}`, borderRadius:10, padding:"12px 14px", background:C.greenLo }}>
       <div style={{ display:"flex", alignItems:"flex-start", gap:10 }}>
@@ -3020,7 +3122,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     <div style={{ textAlign:"center", padding:"30px 0", color:C.muted, fontFamily:C.jp, fontSize:13 }}>{children}</div>
   );
 
-  const TwoColumnLinker = ({ left, selected, candidatesList, placeholder, renderCandidate, leftLabel, rightLabel, onClearSelect, selectedCard }) => (
+  const TwoColumnLinker = ({ left, selected, view, placeholder, renderCandidate, leftLabel, rightLabel, onClearSelect, selectedCard }) => (
     <div style={{ display:"flex", flexDirection:"column", height:"100%", minHeight:0 }}>
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14, marginBottom:6 }}>
         <div style={{ display:"flex", alignItems:"center", gap:8 }}>
@@ -3038,13 +3140,14 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
           <ScrollPane>{left}</ScrollPane>
         )}
         <ScrollPane>
+          {view.notice&&<div style={{fontSize:13,color:C.text,padding:10,background:C.amberLo,marginBottom:10}}>{view.notice}</div>}
           {!selected ? (
             <EmptyState>{placeholder}</EmptyState>
-          ) : candidatesList.length === 0 ? (
+          ) : view.list.length === 0 ? (
             <EmptyState>紐付け候補がありません</EmptyState>
           ) : (
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
-              {candidatesList.map(renderCandidate)}
+              {view.list.map(renderCandidate)}
             </div>
           )}
         </ScrollPane>
@@ -3086,13 +3189,14 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
                   <button type="button" onClick={handleLinkedListingBulkRefresh} style={btnS("secondary",{fontSize:11,padding:"4px 10px",marginLeft:"auto",alignSelf:"center"})}> 紐付け済みを一括更新</button>
                 )}
               </div>
+              {bulkResult&&<div style={{whiteSpace:"pre-wrap",maxHeight:130,overflowY:"auto",flexShrink:0,fontFamily:C.jp,fontSize:12,lineHeight:1.7,background:C.bg,padding:10}}>{bulkResult}</div>}
               {activeListingTab === "unlinked" && (
                 <TwoColumnLinker
                   leftLabel=" eBay出品中リストから選んでください"
                   rightLabel=" アプリ内候補"
                   selected={selectedListing}
                   placeholder="←左の商品を選択してください"
-                  candidatesList={selectedListing ? sortListingCandidates(selectedListing) : []}
+                  view={listingView}
                   onClearSelect={()=>setSelectedListing(null)}
                   selectedCard={selectedListing && <ListingCard listing={selectedListing} selected={true} onSelect={()=>setSelectedListing(null)} />}
                   left={unlinkedActiveListings.length === 0
@@ -3104,7 +3208,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
                     <CandidateCard
                       key={item.id}
                       item={item}
-                      matched={listingCandidateMatches(selectedListing, item)}
+                      detail={listingView.details.get(item.id)}
                       onClick={()=>handleListingLink(selectedListing, item)}
                     />
                   )}
@@ -3131,7 +3235,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
                   rightLabel=" アプリ内候補"
                   selected={selectedOrder}
                   placeholder="←左の商品を選択してください"
-                  candidatesList={selectedOrder ? sortOrderCandidates(selectedOrder) : []}
+                  view={orderView}
                   onClearSelect={()=>setSelectedOrder(null)}
                   selectedCard={selectedOrder && <OrderCard order={selectedOrder} linked={false} onApply={handleUnlink} selected={true} onSelect={()=>setSelectedOrder(null)} />}
                   left={pendingOrders.length === 0
@@ -3142,20 +3246,10 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
                         <button onClick={(e)=>{ e.stopPropagation(); hideOrder(order._rowKey); }} style={{ alignSelf:"center", flexShrink:0, fontSize:10, padding:"4px 8px", borderRadius:4, border:"1px solid #ccc", background:"#fff", cursor:"pointer" }}>非表示</button>
                       </div>
                     ))}
-                  renderCandidate={item => {
-                    const parsed = parseOrder(selectedOrder);
-                    const sortedCandidates = selectedOrder ? sortOrderCandidates(selectedOrder) : [];
-                    const itemIdMatchExists = sortedCandidates.some(c => parsed.itemId && c.ebayUrl && c.ebayUrl.includes(parsed.itemId));
-                    const matched = itemIdMatchExists ? (parsed.itemId && item.ebayUrl && item.ebayUrl.includes(parsed.itemId)) : orderCandidateMatches(parsed, item);
-                    return (
-                      <CandidateCard
-                        key={item.id}
-                        item={item}
-                        matched={matched}
-                        onClick={()=>handleLink(selectedOrder, item)}
-                      />
-                    );
-                  }}
+                  renderCandidate={item => (
+                    <CandidateCard key={item.id} item={item} detail={orderView.details.get(item.id)}
+                      onClick={()=>handleLink(selectedOrder,item)}/>
+                  )}
                 />
               )}
               {soldTab === "linked" && (
@@ -5008,7 +5102,6 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
   const [showSearch, setShowSearch] = useState(false);
   const [showSync,   setShowSync]   = useState(false);
   const [showNewForm, setShowNewForm] = useState(true);
-  const [activeListings, setActiveListings] = useState([]);
   const [adRateMap, setAdRateMap] = useState({ itemMap: {}, defaultRate: null });
   const [toast, setToast] = useState("");
 
@@ -5065,24 +5158,6 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
   const openEdit = (item) => { setSelectedId(item.id); setSelectedBundleGroupId(null); setSaved(false); setUpdated(false); setShowRight(true); };
   const openBundleEdit = (groupId) => { setSelectedBundleGroupId(groupId); setSelectedId(null); setSaved(false); setUpdated(false); setShowRight(true); };
 
-  useEffect(() => {
-    if (!ebayAuth?.accessToken || ebayAuth?.tokenExpiry <= Date.now()) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const listingXmlPages = await ebayFetchActiveListings(ebayAuth.accessToken);
-        if (!cancelled) setActiveListings(listingXmlPages.flatMap(xml => parseActiveListingsXml(xml)));
-      } catch(_) {}
-    })();
-    return () => { cancelled = true; };
-  }, [ebayAuth?.accessToken, ebayAuth?.tokenExpiry]);
-
-  const findActiveListingMatch = (appItem) =>
-    activeListings.find(listing =>
-      (listing.itemId && appItem.ebayUrl && appItem.ebayUrl.includes(listing.itemId)) ||
-      (listing.title && appItem.ebayTitle && listing.title.trim() === appItem.ebayTitle.trim())
-    );
-
   const applyListingPatch = (listing, appItem) => {
     const patch = {
       ...appItem,
@@ -5102,15 +5177,6 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
     setSyncedItem(patch);
     setFormKey(k=>k+1);
     return patch;
-  };
-
-  const handleListingRefresh = (appItem) => {
-    const listing = findActiveListingMatch(appItem);
-    if (!listing) {
-      alert("出品データが取得できませんでした");
-      return null;
-    }
-    return applyListingPatch(listing, appItem);
   };
 
   // まとめ売り作成 → 即バンドル化＋右パネルで編集
@@ -5220,7 +5286,7 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
                   settings={settings}
                   allItems={items}
                   onAddMember={(itemId)=>onBundleAddMember(selectedBundleGroupId, itemId)}
-                  onListingRefresh={handleListingRefresh}
+                  ebayAuth={ebayAuth} onListingRefresh={applyListingPatch}
                 />
               </>
             ) : updated ? (
@@ -5260,7 +5326,7 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
                   onCancel={()=>{ if(selectedItem){ setSelectedId(null); } else { setShowNewForm(false); } }}
                   allItems={items}
                   settings={settings}
-                  onListingRefresh={handleListingRefresh}
+                  ebayAuth={ebayAuth} onListingRefresh={applyListingPatch}
                 />
               </>
             )}
@@ -5515,7 +5581,7 @@ function App() {
       intlShipping: 6000,
       // バンドル・管理
       bundleGroupId:null, isBundleLeader:false, auctRevoId:"",
-      ebayUrl:"", ebayTitle:"", ebayListingLinked:false, ebaySynced:false,
+      ebayUrl:"", ebayTitle:"", ebayListingItemId:"", ebayListingLinked:false, ebaySynced:false,
       relistFromId:item.id, buyPhotos:"",
     }, ...p]);
   };
