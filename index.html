@@ -2609,7 +2609,7 @@ function planCheck({items,orders,hidden,store,csv,day}) {
       const elapsed=age(date);
       if (date>="2026-04-01"&&elapsed>45&&!i.shippingConfirmed)
         wait("shipping","送料が確定していません（売れて "+elapsed+"日）","実費取込がまだなら取込。Orange Connex 以外で送った品は、編集画面で確定する");
-      if (elapsed>60&&i.destination==="us"&&!i.ddpConfirmed)
+      if (date>="2026-04-01"&&elapsed>60&&i.destination==="us"&&!i.ddpConfirmed)
         wait("duty","関税が確定していません（売れて "+elapsed+"日）","実費取込で入らなければ、Orange Connex に聞くか相談する");
     }
   }
