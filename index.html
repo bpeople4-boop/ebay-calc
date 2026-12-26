@@ -628,7 +628,7 @@ function PhotoLightbox({ photos, startIndex=0, onClose }) {
   return (
     <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,.92)", zIndex:300, display:"flex", alignItems:"center", justifyContent:"center" }} onClick={onClose}>
       <button onClick={e=>{e.stopPropagation();prev();}} style={{ position:"absolute", left:16, background:"rgba(255,255,255,.15)", border:"none", borderRadius:"50%", width:40, height:40, cursor:"pointer", color:"#fff", fontSize:20, display:"flex", alignItems:"center", justifyContent:"center" }}>‹</button>
-      <img src={photos[idx]} alt="" onClick={e=>e.stopPropagation()} style={{ maxWidth:"92vw", maxHeight:"88vh", borderRadius:10, objectFit:"contain", boxShadow:"0 8px 40px rgba(0,0,0,.6)" }} />
+      <img referrerPolicy="no-referrer" src={photos[idx]} alt="" onClick={e=>e.stopPropagation()} style={{ maxWidth:"92vw", maxHeight:"88vh", borderRadius:10, objectFit:"contain", boxShadow:"0 8px 40px rgba(0,0,0,.6)" }} />
       <button onClick={e=>{e.stopPropagation();next();}} style={{ position:"absolute", right:16, background:"rgba(255,255,255,.15)", border:"none", borderRadius:"50%", width:40, height:40, cursor:"pointer", color:"#fff", fontSize:20, display:"flex", alignItems:"center", justifyContent:"center" }}>›</button>
       <button onClick={onClose} style={{ position:"absolute", top:16, right:16, background:"rgba(255,255,255,.15)", border:"none", borderRadius:"50%", width:36, height:36, cursor:"pointer", color:"#fff", fontSize:16, display:"flex", alignItems:"center", justifyContent:"center" }}><X size={16}/></button>
       {photos.length > 1 && <div style={{ position:"absolute", bottom:20, color:"rgba(255,255,255,.7)", fontSize:13, fontFamily:C.num }}>{idx+1} / {photos.length}</div>}
@@ -4504,11 +4504,292 @@ function DesktopTable({ items, selectedId, selectedBundleId, onRowClick, onBundl
 // ═══════════════════════════════════════════════════════════════
 // Desktop App Layout
 // ═══════════════════════════════════════════════════════════════
-function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, auctionEditor, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
+
+const revoNumber = x => String(x ?? "").normalize("NFKC").replace(/\s/g,"");
+function parseAucrevo(text) {
+  const blocks=[];
+  for(const line of text.normalize("NFKC").split(/\r\n?|\n/)){
+    const m=line.match(/^[\s>]*(管理番号|品名|数量|ナンバリング)\s*:(.*)$/);
+    if(!m) continue;
+    const value=m[2].trim();
+    if(m[1]==="管理番号") blocks.push({code:value,name:"",numbers:[],counts:[]});
+    else if(blocks.length){
+      const b=blocks[blocks.length-1];
+      if(m[1]==="品名") b.name=value;
+      else (m[1]==="数量"?b.counts:b.numbers).push(value);
+    }
+  }
+  const pairs=new Set(), byCode=new Map(), byNumber=new Map(), rows=[];
+  for(const {code,name,numbers,counts} of blocks){
+    const raw=numbers.join("、"), num=Number(raw);
+    const reason=!/^\d{7}$/.test(code)?"オークレボの番号が7桁ではありません":
+      numbers.length!==1?"ナンバリングが1つではありません":
+      !/^\d{1,5}$/.test(raw)||num<1?"ナンバリングが不正です":
+      counts.length!==1||!/^1\s*個?$/.test(counts[0])?"数量が1個と確認できません":"";
+    if(reason){ rows.push({code,name,raw,error:"読めない："+reason}); continue; }
+    const pair=code+"/"+num;
+    if(pairs.has(pair)) continue;
+    pairs.add(pair);
+    byCode.set(code,(byCode.get(code)||0)+1);
+    byNumber.set(num,(byNumber.get(num)||0)+1);
+    rows.push({code,name,raw,num});
+  }
+  return rows.map(r=>!r.error && (byCode.get(r.code)>1||byNumber.get(r.num)>1)
+    ? {...r,error:"入れない：番号が食い違う"} : r);
+}
+
+const revoBrands=[
+  /グッチ|(?<![a-z])gucci(?![a-z])/i, /エルメス|(?<![a-z])herm[eè]s(?![a-z])/i,
+  /ロンジン|(?<![a-z])longines(?![a-z])/i, /ホイヤー|(?<![a-z])(?:tag)?heuer(?![a-z])/i,
+  /セイコー|(?<![a-z])seiko(?![a-z])/i, /オメガ|(?<![a-z])omega(?![a-z])/i,
+  /ハミルトン|(?<![a-z])hamilton(?![a-z])/i, /ラドー|(?<![a-z])rado(?![a-z])/i,
+  /オリス|(?<![a-z])oris(?![a-z])/i, /フェンディ|(?<![a-z])fendi(?![a-z])/i,
+  /ディオール|(?<![a-z])dior(?![a-z])/i, /ブルガリ|(?<![a-z])b[vu]lgari(?![a-z])/i
+];
+function revoBrand(name){
+  const found=revoBrands.filter(re=>re.test(String(name??"").normalize("NFKC")));
+  return found.length===1?found[0]:null;
+}
+function revoReview(name,item){
+  if(!name) return "品名が空です";
+  const brand=revoBrand(name), product=revoBrand(item.productName);
+  if(!brand||!product) return "ブランドが分かりません";
+  if(brand!==product) return "ブランドが違います";
+  const model=String(item.galleryModel??"").trim().replace(/[.*+?^$()|[\]{}\\]/g,"\\$&");
+  if(model&&!new RegExp("(?<![a-z0-9])"+model+"(?![a-z0-9]|\\.\\d)","i").test(name))
+    return "品名に型番が見つかりません";
+  return "";
+}
+const revoActive=i=>!i.isJunk && ["stored","unlisted"].includes(i.status);
+const revoSheets=list=>list.map(i=>i.managementNumber||"不明").join("、");
+function planAucrevo(text,items){
+  return parseAucrevo(text).map(row=>{
+    if(row.error) return row;
+    const matches=items.filter(i=>{
+      const n=String(i.managementNumber??"").trim();
+      return /^\d+$/.test(n)&&Number(n)===row.num;
+    });
+    const skip=reason=>({...row,error:"入れない："+reason});
+    if(!matches.length) return skip("シートに番号がない");
+    if(matches.length>1) return skip("シートの番号が重なっている");
+    const item=matches[0], current=revoNumber(item.auctRevoId);
+    const others=items.filter(i=>i!==item&&revoNumber(i.auctRevoId)===row.code);
+    const no=String(item.galleryNo??"").trim(), model=String(item.galleryModel??"").trim();
+    const similar=items.filter(i=>i!==item && revoActive(i) && (
+      (no && String(i.galleryNo??"").trim() && Number(i.galleryNo)===Number(no)) ||
+      (model && String(i.galleryModel??"").trim()===model)));
+    row={...row,item,key:JSON.stringify([row.code,item.id]),similar:revoSheets(similar)};
+    const review=revoReview(row.name,item);
+    if(current===row.code) return {...row,review,existing:true,duplicate:revoSheets(others)};
+    if(current) return skip("違う番号が入っている（"+current+"）");
+    if(others.length) return skip("ほかの商品（"+revoSheets(others)+"）に入っている");
+    if(item.isJunk) return skip("損切り");
+    if(item.bundleGroupId) return skip("まとめ売り");
+    if(!revoActive(item)) return skip("自宅保管・未出品以外の商品");
+    return {...row,review,eligible:true};
+  });
+}
+
+const labelKey="ebay_label_print";
+function readLabelSettings(){
+  const defaults={next:1,x:0,y:0,pending:null};
+  try{
+    const {next,x,y,pending}=JSON.parse(localStorage.getItem(labelKey));
+    const valid=n=>Number.isInteger(n)&&n>=1&&n<=44;
+    if(valid(next)&&[x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=5&&Number.isInteger(v*2)) &&
+       (pending===null||valid(pending.start)&&Number.isSafeInteger(pending.count)&&pending.count>0))
+      return {next,x,y,pending};
+  }catch{}
+  return defaults;
+}
+const nextLabel=(start,count)=>(start-1+count)%44+1;
+function printRevoLabels(rows,start,{x,y},trial){
+  document.getElementById("revo-print")?.remove();
+  const frame=document.createElement("iframe");
+  frame.id="revo-print";
+  frame.style.cssText="position:fixed;left:-9999px;width:0;height:0;border:0";
+  document.body.appendChild(frame);
+  const doc=frame.contentDocument;
+  const style=doc.createElement("style");
+  style.textContent="@page{size:A4 portrait;margin:0}body{margin:0;color:black;font-family:Meiryo,sans-serif}"+
+    "section{position:relative;width:210mm;height:296.9mm;overflow:hidden}section+section{break-before:page}"+
+    "article{position:absolute;width:48.3mm;height:25.4mm;box-sizing:border-box;padding:3mm;overflow:hidden;"+
+    (trial?"outline:.2mm solid black;outline-offset:-.2mm":"")+"}"+
+    "div{white-space:nowrap;overflow:hidden;font-size:8pt;line-height:4.5mm}div:first-child{font-size:20pt;font-weight:bold;line-height:10mm}";
+  doc.head.appendChild(style);
+  let page;
+  rows.forEach((r,index)=>{
+    const cell=(start-1+index)%44;
+    if(!page||!cell) page=doc.body.appendChild(doc.createElement("section"));
+    const label=page.appendChild(doc.createElement("article"));
+    label.style.left=(8.4+48.3*(cell%4)+x).toFixed(1)+"mm";
+    label.style.top=(8.8+25.4*(10-Math.floor(cell/4))+y).toFixed(1)+"mm";
+    for(const value of [r.code,r.name,"シート "+r.num])
+      label.appendChild(doc.createElement("div")).textContent=value;
+  });
+  frame.contentWindow.onafterprint=()=>frame.remove();
+  frame.contentWindow.print();
+}
+
+function RevoPhoto({item}){
+  const buy=String(item?.buyPhotos??"").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const photos=buy.length?buy:item?.photos||[];
+  const [failed,fail]=useState(null), [open,setOpen]=useState(false);
+  if(!photos.length) return "写真なし";
+  return <>
+    <button style={{padding:0,border:0,cursor:"pointer"}} onClick={()=>setOpen(true)}>
+      {failed===photos[0]?"写真なし":<img width="60" height="60" style={{objectFit:"cover"}} alt="仕入れ写真"
+        referrerPolicy="no-referrer" src={photos[0]} onError={()=>fail(photos[0])}/>}
+    </button>
+    {open&&<PhotoLightbox photos={photos} onClose={()=>setOpen(false)}/>}
+  </>;
+}
+
+function RevoLabels({rows,verify,saveFailed,settings,setSettings}){
+  const {next,pending}=settings;
+  const [start,setStart]=useState(next);
+  const [back,setBack]=useState(false);
+  useEffect(()=>{
+    const sync=e=>{
+      if(e.key!==labelKey) return;
+      const current=readLabelSettings();
+      setSettings(current);
+      setStart(current.next);
+      setBack(false);
+    };
+    window.addEventListener("storage",sync);
+    return ()=>window.removeEventListener("storage",sync);
+  },[]);
+  const [error,setError]=useState("");
+  const count=rows.length, disabled=saveFailed||!count;
+  const remember=value=>{
+    try{
+      const json=JSON.stringify(value);
+      localStorage.setItem(labelKey,json);
+      if(localStorage.getItem(labelKey)!==json) throw Error();
+      setSettings(value);
+      setError("");
+      return true;
+    }catch{ setError("場所を覚えられません"); return false; }
+  };
+  const print=trial=>{
+    if(disabled||pending) return;
+    const latest=readLabelSettings();
+    if(latest.pending){
+      setSettings(latest);
+      return;
+    }
+    if(!verify(rows)) return setError("保存を確認できませんでした");
+    if(!trial&&!remember({...settings,pending:{start,count}})) return;
+    printRevoLabels(rows,start,settings,trial);
+  };
+  const answer=advance=>{
+    const n=advance?nextLabel(pending.start,pending.count):pending.start;
+    if(remember({...settings,next:n,pending:null})){ setStart(n); setBack(false); }
+  };
+  const button=btnS("secondary",{padding:"6px 10px"});
+  return <>
+    {error&&<p style={{color:C.red}}>{error}</p>}
+    {pending?<div style={{background:C.amberLo,padding:16}}>
+      <p>前の印刷はきれいに刷れましたか（{pending.start}枚目から{pending.count}枚）</p>
+      <button style={btnS()} onClick={()=>answer(true)}>きれいに刷れた</button>{" "}
+      <button style={button} onClick={()=>answer(false)}>何も刷れていない</button>{" "}
+      <button style={button} onClick={()=>answer(true)}>失敗したシールがある</button>
+    </div>:<div style={{display:"flex",gap:24,flexWrap:"wrap",marginTop:12}}>
+      <div>
+        前の続き（{next}枚目から）
+        <div style={{display:"grid",gridTemplateColumns:"repeat(4,46px)",gap:2,margin:"8px 0"}}>
+          {Array.from({length:44},(_,i)=>{
+            const n=41-4*Math.floor(i/4)+i%4, used=n<start, active=!used&&n<start+count;
+            return <button key={n} aria-label={n+"枚目"} onClick={()=>{setBack(n<start||n<next);setStart(n);}}
+              style={{height:24,cursor:"pointer",border:n===start?"2px solid "+C.text:"1px solid "+C.border,
+                background:used?"#ddd":active?C.accent:"white",color:active?"white":C.text}}>{n}</button>;
+          })}
+        </div>
+        <button style={button} onClick={()=>{setStart(1);setBack(false);}}>新しい紙にする</button>
+      </div>
+      <div style={{flex:1,minWidth:300,lineHeight:1.8}}>
+        <b>{start}枚目から{count}枚</b>
+        {back&&<div style={{color:C.amber}}>この先のシールが残っているか見てください</div>}
+        {start+count>45&&<div>2枚目は新しい紙を入れる（全{Math.ceil((start-1+count)/44)}枚）</div>}
+        <p>{["x","y"].map(axis=><label key={axis} style={{marginRight:16}}>
+          {axis==="x"?"左右（＋で右）":"上下（＋で下）"}
+          <select value={settings[axis]} onChange={e=>remember({...settings,[axis]:Number(e.target.value)})}>
+            {Array.from({length:21},(_,i)=><option key={i}>{i/2-5}</option>)}
+          </select> mm
+        </label>)}</p>
+        印刷の画面で、用紙はA4・倍率は100%（用紙に合わせない）
+        <p>シールの紙は1枚ずつ。印刷する面を手前に、<b>シールが残っている側を下（先に入る側）・はがした段を上</b>にして入れる</p>
+        <button disabled={disabled} style={{...button,opacity:disabled ? .45 : 1}} onClick={()=>print(true)}>ためし刷り（普通の紙・枠の線つき）</button>{" "}
+        <button disabled={disabled} style={btnS("primary",{opacity:disabled ? .45 : 1})} onClick={()=>print(false)}>シールに印刷</button>
+      </div>
+    </div>}
+  </>;
+}
+
+function AucrevoModal({items,onClose,onApply,verify,saveFailed}){
+  const [text,setText]=useState("");
+  const [settings,setSettings]=useState(readLabelSettings);
+  const rows=useMemo(()=>planAucrevo(text,items),[text,items]);
+  const [checks,setChecks]=useState({}), [labels,setLabels]=useState({});
+  const [message,setMessage]=useState(""), [error,setError]=useState("");
+  const checked=r=>checks[r.key]?.review===r.review?checks[r.key].on:!r.review;
+  const selected=rows.filter(r=>r.eligible&&checked(r));
+  const printable=rows.filter(r=>r.existing&&!r.duplicate&&!r.similar);
+  const marked=r=>labels[r.key]?.review===r.review&&labels[r.key].on;
+  const apply=()=>{
+    const result=onApply(text,new Set(selected.map(r=>r.key)));
+    setError(result.error||"");
+    if(result.saved){
+      setMessage(result.saved.length+"本に番号を入れました（うち"+result.changed+"本を未出品に）");
+      setLabels(prev=>({...prev,...Object.fromEntries(result.saved.map(r=>[r.key,{review:r.review,on:!r.review}]))}));
+    }
+  };
+  const line={display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"};
+  return <Modal title="📦 オークレボ" width={1000} closeOutside={false} onClose={onClose}>
+    <div style={{fontFamily:C.jp,fontSize:13,color:C.text,overflowWrap:"anywhere"}}>
+      <b>① オークレボのメールの本文を貼ってください</b>
+      <textarea rows={5} value={text} onChange={e=>{setText(e.target.value);setChecks({});setLabels({});setError("");}}
+        style={{width:"100%",margin:"8px 0 16px",border:"1px solid "+C.border,borderRadius:8,padding:10,boxSizing:"border-box"}}/>
+      <b>② 番号の確認</b>
+      {text&&!rows.some(r=>r.num)&&<p style={{color:C.red}}>オークレボのメールの本文を貼ってください</p>}
+      {rows.length>0&&<table style={{tableLayout:"fixed",width:"100%",fontSize:12,textAlign:"left",borderSpacing:"6px 10px"}}>
+        <thead><tr>{["選択","仕入れ写真","シートの番号","商品名","メールの品名","オークレボの番号（7桁）","どうなるか"].map((s,i)=>
+          <th key={s} style={{width:[32,70,76,"19%","18%",106,"auto"][i]}}>{s}</th>)}</tr></thead>
+        <tbody>{rows.map((r,i)=><tr key={r.key||i}>
+          <td>{r.eligible&&<input type="checkbox" checked={checked(r)} onChange={e=>setChecks({...checks,[r.key]:{review:r.review,on:e.target.checked}})}/>}</td>
+          <td><RevoPhoto item={r.item}/></td><td>{r.item?.managementNumber??r.raw}</td>
+          <td>{r.item?.productName}{r.item?.galleryNo&&<div>No.{r.item.galleryNo}　{r.item.galleryModel}</div>}</td>
+          <td>{r.name}</td><td>{r.code}</td>
+          <td><b style={{color:r.error?C.red:r.existing?C.muted:r.review?C.amber:C.green}}>{r.error||(r.existing?"もう入っている":"入れる")}</b>
+            {r.duplicate&&<div style={{color:C.red}}>⚠ ほかの商品（{r.duplicate}）にも同じ番号</div>}
+            {r.review&&<div style={{color:"#bb5500"}}>見て確かめて（{r.review}）</div>}
+            {r.similar&&<div style={{color:"#bb5500"}}>⚠ 同じ型番がほかにもあります（シートの番号：{r.similar}）。傷や針の位置を写真と見比べてください</div>}
+          </td>
+        </tr>)}</tbody>
+      </table>}
+      <p><button style={btnS("primary",{opacity:selected.length?1:.45})} disabled={!selected.length} onClick={apply}>{selected.length}本に番号を入れる</button></p>
+      {error&&<p style={{color:C.red}}>{error}</p>}
+      {message&&<p style={{color:C.green}}>{message}<br/>出品アプリに下書きがある時計は、『↗』をもう一度押すと番号が入ります</p>}
+      <div style={{...line,borderTop:"1px solid "+C.border,padding:"14px 0"}}>
+        <b>③ シールの印刷（エーワン 31268）</b>
+        {!settings.pending&&!!printable.length&&<label><input type="checkbox" checked={printable.every(marked)} onChange={e=>
+          setLabels(Object.fromEntries(printable.map(r=>[r.key,{review:r.review,on:e.target.checked}])))}/>全部選ぶ</label>}
+      </div>
+      {!settings.pending&&printable.map(r=><label key={r.key} style={line}><input type="checkbox" checked={marked(r)}
+        onChange={e=>setLabels({...labels,[r.key]:{review:r.review,on:e.target.checked}})}/>
+        {r.code}　シート {r.num}　{r.name}{r.review&&<span style={{color:"#bb5500"}}>見て確かめて</span>}</label>)}
+      <RevoLabels settings={settings} setSettings={setSettings} rows={printable.filter(marked)} verify={verify} saveFailed={saveFailed}/>
+    </div>
+  </Modal>;
+}
+
+function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, auctionEditor, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
   const [selectedId, setSelectedId] = useState(null);
   const [selectedBundleGroupId, setSelectedBundleGroupId] = useState(null);
   const [formKey, setFormKey]       = useState(0);
   const [costRows,setCostRows] = useState(null);
+  const [showRevo,setShowRevo]=useState(false);
   const costPlans = useMemo(()=>costRows && planCostImport(items,costRows),[items,costRows]);
   const readCosts = async e => {
     const input = e.target;
@@ -4671,6 +4952,10 @@ function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onReli
           {ebayAuth?.accessToken && ebayAuth?.tokenExpiry > Date.now() && (
             <button onClick={()=>setShowSync(true)} style={btnS("secondary",{fontSize:12,padding:"5px 14px",color:C.green,borderColor:`${C.green}40`})}>🔄 同期</button>
           )}
+          <button style={btnS("secondary",{fontSize:12,padding:"5px 14px"})} onClick={()=>{
+            if(selectedId||selectedBundleGroupId) return showToast("開いているアイテムを閉じてから（キャンセルか『新規追加』を押す）");
+            setShowRevo(true);
+          }}>📦 オークレボ</button>
           <label style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}
             onClick={e=>{
               if (selectedId || selectedBundleGroupId) {
@@ -4801,6 +5086,7 @@ function DesktopApp({ items, onSave, onDelete, onReturn, onReturnConfirm, onReli
 
       {returnItem  && <ReturnModal item={returnItem} onConfirm={onReturnConfirm} onClose={()=>setReturnItem(null)}/>}
       {splitItem   && <SplitModal item={splitItem} stockBase={splitItem.relistFromId ? makeStockValue(items)(splitItem) - (+splitItem.storageShipping||0) : null} onConfirm={onSplitConfirm} onClose={()=>setSplitItem(null)}/>}
+      {showRevo&&<AucrevoModal items={items} saveFailed={saveFailed} onApply={onRevo} verify={verifyRevo} onClose={()=>setShowRevo(false)}/>}
       {costPlans && <CostImportModal plans={costPlans} onClose={()=>setCostRows(null)} onApply={applyCosts}/>}
       {showReport  && <ReportModal items={items} onClose={()=>setShowReport(false)}/>}
       {showSearch  && <SearchModal items={items} onClose={()=>setShowSearch(false)}/>}
@@ -4847,7 +5133,7 @@ function App() {
   const saveItems = list=>{
     const value=JSON.stringify(list);
     if (!canSave()) return;
-    try { localStorage.setItem(itemKey,value); } catch { return; }
+    try { localStorage.setItem(itemKey,value); } catch { setSaveFailed(true); return; }
     lastStored.current=value;
     if (saveFailed && canSave()) setSaveFailed(false);
   };
@@ -5150,6 +5436,57 @@ function App() {
     if(!persistent) setTimeout(()=>setNotices(prev=>prev.filter(n=>n!==notice)),8000);
   };
 
+
+  const verifyRevoStorage=(rows,printing=false)=>{
+    if(auctionState.current.saveFailed) return false;
+    if(!canSave()){
+      if(printing) ReactDOM.flushSync(()=>setSaveFailed(true));
+      return false;
+    }
+    try{
+      const stored=new Map(JSON.parse(localStorage.getItem(itemKey)).map(i=>[i.id,i]));
+      if(rows.every(r=>{
+        const i=stored.get(r.item.id);
+        return i && (printing
+          ? revoNumber(i.auctRevoId)===r.code && i.managementNumber===r.item.managementNumber
+          : i.auctRevoId===r.code && i.status===r.status);
+      })) return true;
+    }catch{}
+    ReactDOM.flushSync(()=>setSaveFailed(true));
+    return false;
+  };
+  const handleRevoImport=(text,keys)=>{
+    if(!canSave()) return {error:auctionStopped.message};
+    const {saveFailed,splitItem,returnItem}=auctionState.current;
+    if(saveFailed) return {error:"前の変更が保存できていません"};
+    if(splitItem||returnItem) return {error:"分割・返品の操作を終えてください"};
+    const before=latestItems.current;
+    const allowed=new Map(planAucrevo(text,before).filter(r=>r.eligible&&keys.has(r.key)).map(r=>[r.key,r.review]));
+    const empty={error:"入れるものがなくなりました"};
+    if(!allowed.size) return empty;
+    downloadBeforeImport(before,"オークレボ");
+    let saved=[];
+    ReactDOM.flushSync(()=>{
+      setItems(prev=>{
+        const targets=new Map(planAucrevo(text,prev)
+          .filter(r=>r.eligible&&allowed.get(r.key)===r.review).map(r=>[r.item,r]));
+        saved=[];
+        if(!targets.size) return prev;
+        return prev.map(i=>{
+          const row=targets.get(i);
+          if(!row) return i;
+          const status=i.status==="stored"?"unlisted":i.status;
+          saved.push({...row,status});
+          return {...i,auctRevoId:row.code,status};
+        });
+      });
+      auctionEditor.current.setSyncedItem(null);
+    });
+    if(stopped.current) return {error:auctionStopped.message};
+    if(!saved.length) return empty;
+    if(!verifyRevoStorage(saved)) return {error:"保存できませんでした"};
+    return {saved,changed:saved.filter(r=>r.item.status==="stored").length};
+  };
   const handleAuctionImport=async(text,choice,targetId)=>{
     if(!canSave()) return auctionStopped;
     const previousFailed={message:"前の分がまだ保存できていません。利益計算アプリの画面を見てください",keep:true};
@@ -5328,6 +5665,7 @@ function App() {
         onCreateBundle={handleCreateBundle} onBundleSaveEdit={handleBundleSaveEdit}
         onBundleDissolve={handleBundleDissolve} onBundleAddMember={handleBundleAddMember}
         onSplit={setSplitItem} onSplitConfirm={handleSplitConfirm}
+        saveFailed={saveFailed} onRevo={handleRevoImport} verifyRevo={rows=>verifyRevoStorage(rows,true)}
         auctionEditor={auctionEditor}
         onCostImport={handleCostImport} onImport={handleImport} onExport={handleExport}
         returnItem={returnItem}   setReturnItem={setReturnItem}
