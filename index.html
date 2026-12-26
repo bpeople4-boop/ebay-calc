@@ -4735,7 +4735,7 @@ function AucrevoModal({items,onClose,onApply,verify,saveFailed}){
   const [message,setMessage]=useState(""), [error,setError]=useState("");
   const checked=r=>checks[r.key]?.review===r.review?checks[r.key].on:!r.review;
   const selected=rows.filter(r=>r.eligible&&checked(r));
-  const printable=rows.filter(r=>r.existing&&!r.duplicate&&!r.similar);
+  const printable=rows.filter(r=>r.existing&&!r.duplicate);
   const marked=r=>labels[r.key]?.review===r.review&&labels[r.key].on;
   const apply=()=>{
     const result=onApply(text,new Set(selected.map(r=>r.key)));
