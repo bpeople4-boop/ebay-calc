@@ -182,17 +182,18 @@ function orderState(order) {
   return "";
 }
 
-async function ebayFetchOrders(accessToken) {
+async function ebayFetchOrders(accessToken,signal) {
   const byId = new Map();
   let received = 0, total;
   for (let offset=0; offset<200*50; offset+=200) {
     const res = await fetch("/api/ebay-api", {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url:"https://api.ebay.com/sell/fulfillment/v1/order?limit=200&offset="+offset, accessToken }),
     });
     const payload = await res.json().catch(()=>({}));
-    if (!res.ok) { const e = payload.data || payload; throw new Error(e?.errors?.[0]?.message || `Fulfillment API error: ${res.status}`); }
+    if (!res.ok) { const e = payload.data || payload; throw Object.assign(new Error(e?.errors?.[0]?.message || `Fulfillment API error: ${res.status}`),{status:res.status}); }
     const data = payload.data || payload;
     if (data.total != null) total = data.total;
     const page = data.orders;
@@ -283,48 +284,57 @@ async function ebayFetchActiveListings(accessToken) {
   return [firstPageXml, ...rest];
 }
 
+const adWarning="広告の率を取れなかったので、プロモは前のままです";
+const unavailableAds={ok:false,itemMap:{},defaultRate:null};
+function listingPromo(map,listing,item,items,settings) {
+  if (map.ok) return +(map.itemMap[String(listing.itemId)]??0);
+  const saved=items.find(i=>i.id===item.id);
+  const rate=item.category==="bundle" && saved ? saved.promotionRate : item.promotionRate;
+  return rate==null || rate==="" ? getCatSettings(item.category==="bundle"?item.originalCategory:item.category,settings).promoPct : rate;
+}
 async function ebayFetchAdRateMap(accessToken) {
-  const res = await fetch("/api/ebay-api", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url: "https://api.ebay.com/sell/marketing/v1/ad_campaign?campaign_status=RUNNING&limit=50",
-      accessToken,
-    }),
-  });
-  const payload = await res.json().catch(() => ({}));
-  if (!res.ok) return { itemMap: {}, defaultRate: null };
-  const campaigns = (payload.data?.campaigns || []);
-
-  // 自動生成キャンペーンを除外（名前が日付のみのパターン）
-  const autoPattern = /^(Campaign|Campagna|Campagne|Kampagne|Campaña)\s+[\d\s\/\-.:TZ]+$/i;
-  const manualCampaigns = campaigns.filter(c => !autoPattern.test((c.campaignName || "").trim()));
-
-  // 手動キャンペーンのads一覧を取得してitemMap構築
-  const itemMap = {};
-  await Promise.all(manualCampaigns.map(async (c) => {
-    const campaignId = c.campaignId;
-    if (!campaignId) return;
-    const adsRes = await fetch("/api/ebay-api", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: `https://api.ebay.com/sell/marketing/v1/ad_campaign/${campaignId}/ad?limit=200`,
-        accessToken,
-      }),
-    });
-    const adsPayload = await adsRes.json().catch(() => ({}));
-    const ads = adsPayload.data?.ads || [];
-    for (const ad of ads) {
-      const listingId = ad.listingId;
-      const bid = ad.bidPercentage;
-      if (listingId && bid != null) {
-        itemMap[String(listingId)] = +bid;
-      }
+  const pages=async(path,key,limit)=>{
+    const all=[];
+    let total;
+    for (let offset=0;;offset+=limit) {
+      const url="https://api.ebay.com/sell/marketing/v1/ad_campaign"+path+"limit="+limit+"&offset="+offset;
+      const res=await fetch("/api/ebay-api",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url,accessToken})
+      });
+      if (!res.ok) throw Error("広告の取得に失敗しました");
+      const payload=await res.json();
+      const data=payload.data||payload;
+      if (data.total!=null) total=data.total;
+      if (total===0 && !offset) return [];
+      const page=data[key];
+      if (!Array.isArray(page)) throw Error("広告の一覧がありません");
+      all.push(...page);
+      if (total==null || all.length>=total) return all;
+      if (page.length<limit) throw Error("広告の一覧が途中で途切れました");
     }
-  }));
+  };
+  try {
+    const campaigns=await pages("?campaign_status=RUNNING&","campaigns",50);
+    // 自動生成キャンペーンを除外（名前が日付のみのパターン）
+    const autoPattern = /^(Campaign|Campagna|Campagne|Kampagne|Campaña)\s+[\d\s\/\-.:TZ]+$/i;
+    const manualCampaigns = campaigns.filter(c => !autoPattern.test((c.campaignName || "").trim()));
 
-  return { itemMap, defaultRate: null };
+    // 手動キャンペーンのads一覧を取得してitemMap構築
+    const itemMap = {};
+    await Promise.all(manualCampaigns.map(async (c) => {
+      const campaignId = c.campaignId;
+      if (!campaignId) throw Error("キャンペーンの番号がありません");
+      const ads=await pages("/"+campaignId+"/ad?","ads",200);
+      for (const ad of ads) {
+        const listingId = ad.listingId;
+        const bid = ad.bidPercentage;
+        if (listingId && bid != null) {
+          itemMap[String(listingId)] = +bid;
+        }
+      }
+    }));
+    return { ok:true, itemMap, defaultRate:null };
+  } catch { return unavailableAds; }
 }
 
 const xmlChildren = (node, name) =>
@@ -2453,16 +2463,244 @@ function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, setting
 // ═══════════════════════════════════════════════════════════════
 // eBay Sync Modal（注文同期）
 // ═══════════════════════════════════════════════════════════════
-function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap, onAdRateMapChange }) {
-  const [loading,  setLoading]  = useState(true);
-  const [error,    setError]    = useState("");
-  const [orders,   setOrders]   = useState([]);
-  const orderRows = useMemo(() => orders.flatMap(order => {
+function expandOrderRows(orders) {
+  return orders.flatMap(order => {
     const lines = order.lineItems || [];
     return lines.length > 1
       ? lines.map((line, i) => ({ ...order, _lineIndex: i, _lineCount: lines.length, _lineItemId: line.lineItemId, _rowKey: order.orderId + ":" + line.lineItemId }))
       : [{ ...order, _lineIndex: 0, _lineCount: 1, _lineItemId: lines[0]?.lineItemId || "", _rowKey: order.orderId }];
-  }), [orders]);
+  });
+}
+function linkItemsToRows(rows,items) {
+  const linkedItemByRowKey = {};
+  rows.forEach(row => {
+    const linkedItem = items.find(i => i.ebaySynced && i.ebayOrderId === row.orderId &&
+      (i.ebayLineItemId ? i.ebayLineItemId === row._lineItemId : row._lineIndex === 0));
+    if (linkedItem) linkedItemByRowKey[row._rowKey] = linkedItem;
+  });
+  return linkedItemByRowKey;
+}
+
+const checkDay = (date=new Date()) => date.toLocaleDateString("sv-SE");
+function checkDate(value) {
+  const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(String(value||"").trim());
+  if (!match || match[1]==="1900") return "";
+  const date = [match[1],match[2].padStart(2,"0"),match[3].padStart(2,"0")].join("-");
+  return auctionDateValid(date) ? date : "";
+}
+function readHiddenOrders() {
+  try {
+    const ids=JSON.parse(localStorage.getItem("hiddenOrderIds"));
+    if (Array.isArray(ids)) return ids;
+  } catch {}
+  return [];
+}
+function readCheckStore() {
+  const record=x=>x && typeof x==="object" && !Array.isArray(x);
+  const date=x=>typeof x==="string" && !!x && checkDate(x)===x;
+  const optional=x=>x==="" || x===null || date(x);
+  try {
+    const s=JSON.parse(localStorage.getItem("ebay_check"));
+    if (s?.v===1 && date(s.startedAt) && optional(s.exportAt) && optional(s.connectedAt) &&
+        record(s.since) && Object.values(s.since).every(x=>record(x)&&typeof x.status==="string"&&date(x.at)) &&
+        record(s.listed) && Object.values(s.listed).every(optional) &&
+        record(s.snooze) && Object.values(s.snooze).every(date)) return s;
+  } catch {}
+  return null;
+}
+
+function planCheck({items,orders,hidden,store,csv,day}) {
+  const red=[], orange=[], cameras=[];
+  let snoozed=0, noListingDate=0;
+  const present=x=>String(x??"").trim()!=="";
+  const same=(a,b)=>present(a)&&present(b)&&String(a)===String(b);
+  const sold=i=>["sold","returned"].includes(i.status);
+  const age=d=>(Date.parse(day)-Date.parse(checkDate(d)))/86400000;
+  const sheet=i=>{
+    const n=String(i.managementNumber??"").trim();
+    return /^\d+$/.test(n)?String(Number(n)):n;
+  };
+  const groups=new Map();
+  function add(list,item,text,next="",key="",sync="") {
+    if (key && store.snooze[key]>day) { snoozed++; return; }
+    const id=item && (list===red?"red:":"orange:")+item.id;
+    let row=id && groups.get(id);
+    if (!row) {
+      row={item,reasons:[]};
+      list.push(row);
+      if (id) groups.set(id,row);
+    }
+    row.reasons.push({text,next,key});
+    if (sync) row.sync=sync;
+    return row;
+  }
+  const rows=expandOrderRows(orders||[]);
+  const linked=linkItemsToRows(rows,items);
+  const pending=rows.filter(o=>!linked[o._rowKey] && !["canceled","refunded"].includes(orderState(o)));
+  const orderInfo=o=>[o.creationDate?.slice(0,10),o.pricingSummary?.total?.currency,o.pricingSummary?.total?.value,o.orderId].filter(present).join(" ");
+  const latest=new Map();
+  for (const entry of csv||[]) {
+    const at=Date.parse(entry.at);
+    if (at>(latest.get(entry.id)??-Infinity)) latest.set(entry.id,at);
+  }
+  // 重複の相手には損切り、仕入返品、まとめ売りの子も含める。
+  const indexBy=(list,key)=>{
+    const map=new Map();
+    for (const i of list) {
+      const k=key(i);
+      if (!present(k)) continue;
+      if (!map.has(k)) map.set(k,[]);
+      map.get(k).push(i);
+    }
+    return i=>(map.get(key(i))||[]).filter(j=>i!==j&&!same(i.bundleGroupId,j.bundleGroupId));
+  };
+  const bySheet=indexBy(items,sheet);
+  const byRevo=indexBy(items,i=>revoNumber(i.auctRevoId));
+  const eligible=i=>!i.isJunk && i.status!=="purchaseReturned";
+  const byListing=indexBy(items.filter(i=>eligible(i)&&refreshTarget(i)),itemNo);
+  for (const i of items) {
+    const warn=(text,next)=>add(red,i,text,next);
+    const wait=(key,text,next)=>add(orange,i,text,next,key+":"+i.id);
+    if (i.isJunk && i.ebaySynced && present(i.ebayOrderId))
+      wait("junk","損切りなのに注文番号が残っています","売れた品ではないか確かめる");
+    if (!eligible(i) || !representative(i)) continue;
+    const watch=(i.category==="bundle"?i.originalCategory:i.category)==="watch";
+    const since=store.since[i.id];
+    const days=since?.status===i.status?age(since?.at):NaN;
+    const date=checkDate(i.saleDate), no=itemNo(i);
+    if (i.ebaySynced && !sold(i))
+      warn("eBay の注文と結んだ印があるのに、売却済みではありません","売れた記録が消えていないか確かめる");
+    if (i.isBundleLeader) for (const child of items) {
+      if (eligible(child) && !representative(child) && same(i.bundleGroupId,child.bundleGroupId) && sold(child)!==sold(i))
+        warn("まとめ売りの代表と、中の品（シートの番号 "+child.managementNumber+"）で、売却済みかどうかが違います","この画面では直せません。Claude に知らせてください");
+    }
+    if (date&&!sold(i)) warn("売れた日があるのに、売却済みではありません","売れた日と状態を確かめる");
+    if (sold(i)&&(!date||!present(i.salePrice))) warn("売れた日か値段が空です","売れた日と値段を確かめる");
+    if (i.status==="unsold" && days>2 && !listingLinked(i) && !i.ebaySynced)
+      warn("eBay の出品と結ばれていません",(no===""?"":"商品を開き、eBay の URL を空にして「更新する」→ ")+"🔄 同期の「出品紐付け」で結ぶ");
+    if (refreshTarget(i)) {
+      if (no===null) warn("URL の番号と、結んだ番号が違います","出品の番号を確かめる");
+      const others=byListing(i);
+      if (others.length) warn("同じ出品に結ばれています（シートの番号 "+sheetNumbers(others)+"）","結んだ出品を確かめる");
+      if (watch) {
+        const listed=no && checkDate(store.listed[no]);
+        if (!listed) noListingDate++;
+        else if (age(listed)>30) add(orange,i,"出品して "+age(listed)+"日","相場を見て値段を見直す（もう相場以下ならそのまま）","listed:"+no);
+      }
+    }
+    for (const j of bySheet(i)) warn("シートの番号が重なっています（"+j.productName+"）","シートの番号を確かめる");
+    for (const j of byRevo(i)) {
+      if (same(i.splitFromId,j.splitFromId)||same(i.relistFromId,j.id)||same(j.relistFromId,i.id)) continue;
+      warn("オークレボの番号が "+j.managementNumber+" と同じです","オークレボの番号を確かめる");
+    }
+    if (i.status==="stored") {
+      const n=present(i.relistFromId)||!checkDate(i.purchaseDate)?days:age(i.purchaseDate);
+      if (n>30) {
+        if (watch) wait("stored","自宅保管のまま "+n+"日","オークレボへ送るか決める");
+        else cameras.push(i);
+      }
+      if (watch&&!revoNumber(i.auctRevoId)&&latest.has(i.id)) {
+        const elapsed=age(checkDay(new Date(latest.get(i.id))));
+        if (elapsed>=3) wait("csv","登録のファイルを作って "+elapsed+"日。番号がまだです","届いたメールを「📦 オークレボ」に貼る");
+      }
+    }
+    if (watch&&i.status==="unlisted"&&days>=14) wait("unlisted","未出品のまま "+days+"日","写真を見て出品する");
+    if (sold(i)&&date) {
+      const elapsed=age(date);
+      if (date>="2026-04-01"&&elapsed>45&&!i.shippingConfirmed)
+        wait("shipping","送料が確定していません（売れて "+elapsed+"日）","実費取込がまだなら取込。Orange Connex 以外で送った品は、編集画面で確定する");
+      if (elapsed>60&&i.destination==="us"&&!i.ddpConfirmed)
+        wait("duty","関税が確定していません（売れて "+elapsed+"日）","実費取込で入らなければ、Orange Connex に聞くか相談する");
+    }
+  }
+  for (const o of pending) {
+    if (hidden.includes(o._rowKey)) continue;
+    const row=add(red,null,"eBay で売れています。まだ結んでいません","🔄 同期で結ぶ。もう手で記録した品なら「非表示」にする","","unlinked");
+    row.title=orderInfo(o)+"　"+(o.lineItems?.[o._lineIndex]?.title||"");
+    row.badge={canceling:"キャンセルの手続き中",partial:"一部返金"}[orderState(o)];
+  }
+  for (const o of rows) {
+    const i=linked[o._rowKey];
+    if (!i||!eligible(i)||!representative(i)||i.status!=="sold"||(i.refundType&&i.refundType!=="none")) continue;
+    if (orderState(o)==="refunded") add(red,i,"全額返金されていますが、返金の記録がありません","返品・返金を記録する（解除はしない）");
+    if (orderState(o)!=="canceled") continue;
+    const skus=productSkus(i,items);
+    const matches=pending.filter(p=>{
+      const line=p.lineItems?.[p._lineIndex];
+      return skus.includes(sku7(line?.sku))||same(line?.legacyItemId,itemNo(i));
+    });
+    const row=add(red,i,"注文がキャンセルされたのに、売却済みのままです",
+      i.shippingConfirmed||i.ddpConfirmed?"「紐付け済み」で解除し、編集画面で送料と確定の印を見る":"「紐付け済み」で「売却を取り消して、売り直しにする」を押す","","linked");
+    row.notes=matches.length?matches.map(p=>"新しい注文かもしれません："+orderInfo(p)):["新しい注文は見つかりません。まだ売れていないか、SKU が違います"];
+  }
+  if (cameras.length) add(orange,null,"カメラなど "+cameras.length+"件が、自宅保管のまま30日を超えています","シートの番号 "+sheetNumbers(cameras),"camera");
+  const backup=age(store.exportAt||store.startedAt), connection=age(store.connectedAt||store.startedAt);
+  if (backup>=7) add(orange,null,"控えを "+backup+"日取っていません","📤 出力を押す","export");
+  if (connection>=7) add(orange,null,"eBay に "+connection+"日つながっていません","接続を確かめる","connect");
+  return {red,orange,snoozed,noListingDate};
+}
+
+function CheckModal({check,plan,connected,openRight,onClose,edit,sync}) {
+  const {result:{at,loading,error},day,checkFailed,checkOrders,snooze}=check;
+  const date=new Date(at);
+  const time=date.toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
+  const stamp=(date.getMonth()+1)+"月"+date.getDate()+"日 "+time;
+  const button=btnS("secondary",{fontSize:12,padding:"6px 10px"});
+  const section=(title,rows,color,bg,allowHide)=>(
+    <section style={{marginTop:18}}>
+      <h3 style={{color,fontSize:15,padding:"8px 12px",background:bg,borderRadius:8}}>{title} {rows.length}件</h3>
+      {!rows.length && <div style={{padding:12,color:C.muted}}>{!allowHide&&!at?"商品のデータに問題なし（注文は見ていません）":"問題なし"}</div>}
+      {rows.map(({item,title,badge,reasons,notes,sync:tab},index)=>(
+        <div key={index} style={{display:"flex",gap:12,padding:"14px 8px",borderBottom:"1px solid "+C.border}}>
+          <div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>
+            {item && <strong>シートの番号 {item.managementNumber}　{item.productName}</strong>}
+            {title && <strong>{title} <span style={{color:C.amber}}>{badge}</span></strong>}
+            {reasons.map(({text,next},n)=><div key={n} style={{marginTop:4}}>
+              <div style={{color,fontWeight:700}}>{text}</div>
+              <div style={{fontSize:12,color:C.muted}}>{next}</div>
+            </div>)}
+            {notes?.map((note,n)=><div key={n} style={{marginTop:4,fontSize:12}}>{note}</div>)}
+          </div>
+          <div style={{display:"flex",flexDirection:"column",gap:6,alignItems:"end"}}>
+            {item && <button style={button} onClick={()=>edit(item)}>開く</button>}
+            {tab && <button style={{...button,opacity:connected?1:.45}} disabled={!connected} onClick={()=>sync(tab)}>🔄 同期を開く</button>}
+            {allowHide && <button style={button} onClick={()=>snooze(reasons)}>30日しまう</button>}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+  return <Modal title="📋 点検" width={760} onClose={onClose}>
+    <div style={{fontFamily:C.jp,color:C.text,fontSize:13,lineHeight:1.65}}>
+      {checkFailed && <div style={{color:C.red}}>点検の記録を保存できませんでした</div>}
+      <div style={{display:"flex",alignItems:"start",gap:12}}>
+        <div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>
+          {loading?"eBay に聞いています…":error?<div style={{color:C.red}}>
+            {at?"今は見られませんでした。下は "+stamp+" の結果です":"eBay の注文を見られませんでした。売れた注文は、下の一覧に入っていません"}
+            <div style={{fontSize:11}}>{error.message}</div>
+            {error.auth && <div>右の「仕入れ計算」の「⚙ 設定」→「🔌 eBay API 連携」でつなぎ直してください
+              {openRight && <button style={button} onClick={openRight}>右の欄を開く</button>}
+            </div>}
+          </div>:at && <>eBay の注文を {checkDay(date)===day?time:stamp} に見ました（90日以内の注文だけ。それより前は編集画面で直します）</>}
+        </div>
+        <button style={button} disabled={loading} onClick={checkOrders}>もう一度見る</button>
+      </div>
+      {section("食い違い",plan.red,C.red,C.redLo,false)}
+      {section("止まっている",plan.orange,C.amber,C.amberLo,true)}
+      <div style={{marginTop:16,fontSize:12,color:C.muted}}>
+        {!!plan.noListingDate && <div>出品した日が分からない品 {plan.noListingDate}件。🔄 同期を開くと入ります</div>}
+        しまった {plan.snoozed}件　<button style={button} onClick={()=>snooze(null)}>戻す</button>
+      </div>
+    </div>
+  </Modal>;
+}
+
+function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, onAdRateMapChange, onOrders, onListings, initialSoldTab }) {
+  const [adRateMap,setAdRateMap]=useState(unavailableAds);
+  const [loading,  setLoading]  = useState(true);
+  const [error,    setError]    = useState("");
+  const [orders,   setOrders]   = useState([]);
+  const orderRows=useMemo(()=>expandOrderRows(orders),[orders]);
   const [orderImages, setOrderImages] = useState({});
   const [listingImageMap, setListingImageMap] = useState({});
   const [activeListings, setActiveListings] = useState([]);
@@ -2474,12 +2712,10 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   const [failedFees,setFailedFees] = useState(new Set());
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [selectedListing, setSelectedListing] = useState(null);
-  const [tab,      setTab]      = useState("active");
+  const [tab,      setTab]      = useState(initialSoldTab?"sold":"active");
   const [activeListingTab, setActiveListingTab] = useState("unlinked");
-  const [soldTab, setSoldTab] = useState("unlinked");
-  const [hiddenOrderIds, setHiddenOrderIds] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("hiddenOrderIds") || "[]"); } catch { return []; }
-  });
+  const [soldTab, setSoldTab] = useState(initialSoldTab||"unlinked");
+  const [hiddenOrderIds, setHiddenOrderIds] = useState(readHiddenOrders);
   const [toast, setToast] = useState("");
 
   const hideOrder = (orderId) => {
@@ -2502,21 +2738,21 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       try {
         setLoading(true);
         const [ordersData, listingXmlPages, fetchedAdRateMap] = await Promise.all([
-          ebayFetchOrders(ebayAuth.accessToken),
-          ebayFetchActiveListings(ebayAuth.accessToken).catch(e => {
+          ebayFetchOrders(ebayAuth.accessToken).then(data=>{ onOrders(data.orders); return data; }),
+          ebayFetchActiveListings(ebayAuth.accessToken).then(pages=>{
+            const parsed=pages.map(xml=>parseActiveListingsXml(xml));
+            onListings(parsed.flatMap(p=>p.listings));
+            return parsed;
+          }).catch(e => {
             setListingError(e.message||"出品を取得できませんでした");
             return [];
           }),
-          ebayFetchAdRateMap(ebayAuth.accessToken).catch(() => ({ itemMap: {}, defaultRate: null })),
+          ebayFetchAdRateMap(ebayAuth.accessToken).catch(()=>unavailableAds).then(map=>{ onAdRateMapChange(map); return map; }),
         ]);
         setOrders(ordersData.orders);
-        if (listingXmlPages.length) {
-          const parsed = listingXmlPages.map(xml => parseActiveListingsXml(xml));
-          setActiveListings(parsed.flatMap(p => p.listings));
-          const merged = Object.assign({}, ...parsed.map(p => p.allImageMap));
-          setListingImageMap(merged);
-        }
-        onAdRateMapChange(fetchedAdRateMap || { itemMap: {}, defaultRate: null });
+        setActiveListings(listingXmlPages.flatMap(p=>p.listings));
+        setListingImageMap(Object.assign({},...listingXmlPages.map(p=>p.allImageMap)));
+        setAdRateMap(fetchedAdRateMap);
         const map = {};
         const failed = new Set();
         const linkedIds = new Set(items.filter(i=>i.ebaySynced).map(i=>i.ebayOrderId));
@@ -2853,12 +3089,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
 
   // 紐づけ済み判定: items の ebayOrderId と orders の orderId を照合
   // これにより モーダルを閉じて再度開いても状態が維持される
-  const linkedItemByRowKey = {};
-  orderRows.forEach(row => {
-    const linkedItem = localItems.find(i => i.ebaySynced && i.ebayOrderId === row.orderId &&
-      (i.ebayLineItemId ? i.ebayLineItemId === row._lineItemId : row._lineIndex === 0));
-    if (linkedItem) linkedItemByRowKey[row._rowKey] = linkedItem;
-  });
+  const linkedItemByRowKey=linkItemsToRows(orderRows,localItems);
 
   const canceledOrders = orders.filter(o=>orderState(o)==="canceled");
   const canceledIds = new Set(canceledOrders.flatMap(o=>(o.lineItems||[]).map(l=>String(l.legacyItemId||""))).filter(Boolean));
@@ -2910,6 +3141,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       return;
     }
     applyListingPatch(listing, appItem);
+    if (!adRateMap.ok) showToast(adWarning);
     setSelectedListing(null);
   };
 
@@ -2921,7 +3153,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       ebayListingItemId: listing.itemId || "",
       salePrice: listing.salePrice || appItem.salePrice,
       saleShipping: listing.saleShipping || "0",
-      promotionRate: adRateMap.itemMap?.[String(listing.itemId)] != null ? +adRateMap.itemMap[String(listing.itemId)] : 0,
+      promotionRate: listingPromo(adRateMap,listing,appItem,items,settings),
       ebayImageUrl: listing.galleryUrl || appItem.ebayImageUrl || "",
       ebayListingLinked: true,
       status: "unsold",
@@ -2969,6 +3201,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       }
       if(message) messages.push("シートの番号 "+item.managementNumber+"："+message);
     }
+    if (count && !adRateMap.ok) messages.push(adWarning);
     setBulkResult(["更新"+count+"件・変えなかった"+(targets.length-count)+"件",...messages].join("\n"));
   };
 
@@ -5160,7 +5393,7 @@ function AucrevoModal({items,onClose,onApply,verify,saveFailed}){
   </Modal>;
 }
 
-function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, auctionEditor, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
+function DesktopApp({ check,saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onReturn, onReturnConfirm, onRelist, onCreateBundle, onBundleSaveEdit, onBundleDissolve, onBundleAddMember, onSplit, auctionEditor, onCostImport, onImport, onExport, returnItem, setReturnItem, splitItem, setSplitItem, onSplitConfirm, settings, onSettingsChange, ebayAuth, onEbayAuthChange, onClearSoldListingLinks }) {
   const [selectedId, setSelectedId] = useState(null);
   const [selectedBundleGroupId, setSelectedBundleGroupId] = useState(null);
   const [formKey, setFormKey]       = useState(0);
@@ -5197,16 +5430,31 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
   const [showRight, setShowRight]   = useState(true);
   const [showReport, setShowReport] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [showCheck,setShowCheck]=useState(false);
+  const [hidden,setHidden]=useState(readHiddenOrders);
+  const [csv,setCsv]=useState(readRevoCsv);
+  const plan=useMemo(()=>planCheck({items,orders:check.result.orders,hidden,store:check.store,csv,day:check.day}),
+    [items,check.result.orders,hidden,check.store,csv,check.day]);
+  const openCheck=()=>{
+    setCsv(readRevoCsv());
+    setHidden(readHiddenOrders());
+    setShowCheck(true);
+    if (check.result.error || !check.result.at || Date.now()-check.result.at>600000) check.checkOrders();
+  };
+  const countBadge=(n,color)=>n>0 && <span style={{borderRadius:20,padding:"0 5px",minWidth:18,lineHeight:"18px",textAlign:"center",background:color,color:"#fff",fontSize:11}}>{n}</span>;
   const [showSync,   setShowSync]   = useState(false);
   const [showNewForm, setShowNewForm] = useState(true);
-  const [adRateMap, setAdRateMap] = useState({ itemMap: {}, defaultRate: null });
+  const [adRateMap, setAdRateMap] = useState(unavailableAds);
   const [toast, setToast] = useState("");
 
+  const adVersion=useRef(0);
+  const syncAds=map=>{ adVersion.current++; setAdRateMap(map); };
   useEffect(() => {
+    const version=++adVersion.current;
+    setAdRateMap(unavailableAds);
     if (!ebayAuth?.accessToken || !(ebayAuth?.tokenExpiry > Date.now())) return;
-    ebayFetchAdRateMap(ebayAuth.accessToken)
-      .then(map => setAdRateMap(map || { itemMap: {}, defaultRate: null }))
-      .catch(() => {});
+    ebayFetchAdRateMap(ebayAuth.accessToken).catch(()=>unavailableAds)
+      .then(map=>{ if (adVersion.current===version) setAdRateMap(map); });
   }, [ebayAuth?.accessToken]);
 
   const selectedItem = (syncedItem && syncedItem.id === selectedId)
@@ -5263,7 +5511,7 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
       ebayListingItemId: listing.itemId || "",
       salePrice: listing.salePrice || appItem.salePrice,
       saleShipping: listing.saleShipping || "0",
-      promotionRate: adRateMap.itemMap?.[String(listing.itemId)] != null ? +adRateMap.itemMap[String(listing.itemId)] : 0,
+      promotionRate: listingPromo(adRateMap,listing,appItem,items,settings),
       ebayImageUrl: listing.galleryUrl || appItem.ebayImageUrl || "",
       ebayListingLinked: true,
       ddpSurcharge: appItem.destination === "us"
@@ -5271,6 +5519,7 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
         : (appItem.ddpSurcharge || "0"),
     };
     onSave(patch);
+    if (!adRateMap.ok) showToast(adWarning);
     setSyncedItem(patch);
     setFormKey(k=>k+1);
     return patch;
@@ -5297,6 +5546,9 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
         <div style={{ marginLeft:"auto", display:"flex", gap:8 }}>
           <button onClick={()=>setShowSearch(true)} style={btnS("secondary",{fontSize:12,padding:"5px 14px"})}>🔍 検索</button>
           <button onClick={()=>setShowReport(true)} style={btnS("secondary",{fontSize:12,padding:"5px 14px"})}>📊 レポート</button>
+          <button onClick={openCheck} style={btnS("secondary",{fontSize:12,padding:"5px 12px",gap:5})}>
+            📋 点検 {countBadge(plan.red.length,C.red)}{countBadge(plan.orange.length,C.amber)}{check.result.error && "⚠"}
+          </button>
           {ebayAuth?.accessToken && ebayAuth?.tokenExpiry > Date.now() && (
             <button onClick={()=>setShowSync(true)} style={btnS("secondary",{fontSize:12,padding:"5px 14px",color:C.green,borderColor:`${C.green}40`})}>🔄 同期</button>
           )}
@@ -5434,11 +5686,18 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
 
       {returnItem  && <ReturnModal item={returnItem} onConfirm={onReturnConfirm} onClose={()=>setReturnItem(null)}/>}
       {splitItem   && <SplitModal item={splitItem} stockBase={splitItem.relistFromId ? makeStockValue(items)(splitItem) - (+splitItem.storageShipping||0) : null} onConfirm={onSplitConfirm} onClose={()=>setSplitItem(null)}/>}
-      {showRevo&&<AucrevoModal items={items} saveFailed={saveFailed} onApply={onRevo} verify={verifyRevo} onClose={()=>setShowRevo(false)}/>}
+      {showRevo&&<AucrevoModal items={items} saveFailed={saveFailed} onApply={onRevo} verify={verifyRevo} onClose={()=>{setShowRevo(false);setCsv(readRevoCsv());}}/>}
       {costPlans && <CostImportModal plans={costPlans} onClose={()=>setCostRows(null)} onApply={applyCosts}/>}
       {showReport  && <ReportModal items={items} onClose={()=>setShowReport(false)}/>}
       {showSearch  && <SearchModal items={items} onClose={()=>setShowSearch(false)}/>}
-      {showSync    && <EbaySyncModal items={items} ebayAuth={ebayAuth} settings={settings} adRateMap={adRateMap} onAdRateMapChange={setAdRateMap} onClose={()=>setShowSync(false)} onApply={item=>{ onSave(item); setSyncedItem(item); setSelectedId(item.id); setSelectedBundleGroupId(null); setFormKey(k=>k+1); setShowRight(true); }}/>}
+      {showCheck && <CheckModal check={check} plan={plan} connected={!!ebayAuth.accessToken && ebayAuth.tokenExpiry>Date.now()}
+        onClose={()=>setShowCheck(false)}
+        openRight={!showRight?()=>{setShowCheck(false);setShowRight(true);}:null}
+        edit={item=>{setShowCheck(false);item.bundleGroupId?openBundleEdit(item.bundleGroupId):openEdit(item);}}
+        sync={tab=>{setShowCheck(false);setShowSync(tab);}}/>}
+      {showSync    && <EbaySyncModal items={items} ebayAuth={ebayAuth} settings={settings} initialSoldTab={showSync===true?null:showSync}
+        onOrders={check.onOrders} onListings={check.onListings} onAdRateMapChange={syncAds}
+        onClose={()=>{setShowSync(false);setHidden(readHiddenOrders());}} onApply={item=>{ onSave(item); setSyncedItem(item); setSelectedId(item.id); setSelectedBundleGroupId(null); setFormKey(k=>k+1); setShowRight(true); }}/>}
     </div>
   );
 }
@@ -5605,24 +5864,145 @@ function App() {
     return () => clearInterval(timer);
   }, [items]);
 
-  // eBayトークン自動リフレッシュ（期限5分前）
-  useEffect(() => {
-    if (!ebayAuth.refreshToken || !ebayAuth.clientId || !ebayAuth.clientSecret) return;
-    const msUntilRefresh = ebayAuth.tokenExpiry - Date.now() - 5 * 60 * 1000;
-    if (msUntilRefresh <= 0) return;
-    const timer = setTimeout(async () => {
-      try {
-        const data = await ebayRefreshAccessToken(ebayAuth);
-        setEbayAuth(prev => ({
-          ...prev,
-          accessToken: data.access_token,
-          tokenExpiry: Date.now() + (data.expires_in || 7200) * 1000,
-        }));
-      } catch(e) { console.warn("Token refresh failed:", e); }
-    }, msUntilRefresh);
-    return () => clearTimeout(timer);
-  },[ebayAuth.tokenExpiry]);
+  const [day,setDay]=useState(()=>checkDay());
+  const [store,setStore]=useState(()=>readCheckStore()||{
+    v:1,startedAt:checkDay(),since:{},listed:{},snooze:{},exportAt:"",connectedAt:""
+  });
+  const memory=useRef(store), failedBase=useRef(null);
+  const [checkFailed,setCheckFailed]=useState(false);
+  const updateCheck=React.useCallback(change=>{
+    const todayLocal=checkDay();
+    setDay(todayLocal);
+    if (stopped.current) return;
+    const saved=readCheckStore();
+    // 保存失敗後も、保存先が変わっていない間は未保存の記録を使って再試行する。
+    const previous=JSON.stringify(saved);
+    const current=!saved || previous===failedBase.current ? memory.current : saved;
+    const next={...current,...change(current,todayLocal)};
+    next.snooze=Object.fromEntries(Object.entries(next.snooze).filter(([,until])=>until>todayLocal));
+    const json=JSON.stringify(next);
+    if (json!==JSON.stringify(memory.current)) {
+      memory.current=next;
+      setStore(next);
+    }
+    try {
+      if (previous!==json) localStorage.setItem("ebay_check",json);
+      failedBase.current=null;
+      setCheckFailed(false);
+    } catch { failedBase.current=previous; setCheckFailed(true); }
+  },[]);
+  useEffect(()=>{
+    if (!loaded || !items.length) return;
+    updateCheck((s,d)=>({since:Object.fromEntries(items.map(i=>{
+      const status=i.status||"";
+      return [i.id,s.since[i.id]?.status===status?s.since[i.id]:{status,at:d}];
+    }))}));
+  },[loaded,items]);
+  useEffect(()=>{
+    const reload=e=>{
+      if (e.key!=="ebay_check"||stopped.current) return;
+      const saved=readCheckStore();
+      if (saved) { memory.current=saved; failedBase.current=null; setStore(saved); }
+    };
+    window.addEventListener("storage",reload);
+    return ()=>window.removeEventListener("storage",reload);
+  },[]);
+  const snooze=reasons=>updateCheck((s,d)=>{
+    const until=new Date(Date.parse(d)+30*86400000).toISOString().slice(0,10);
+    return {snooze:reasons?{...s.snooze,...Object.fromEntries(reasons.map(r=>[r.key,until]))}:{}};
+  });
+  const onListings=list=>updateCheck(()=>({listed:Object.fromEntries(list.filter(l=>l.itemId).map(l=>[l.itemId,checkDate(l.listingDate)]))}));
 
+  const authRef=useRef(ebayAuth), refreshing=useRef(null);
+  React.useLayoutEffect(()=>{ authRef.current=ebayAuth; },[ebayAuth]);
+  const ensureEbayAuth=React.useCallback((force=false)=>{
+    const auth=authRef.current;
+    const unchanged=()=>authRef.current.accessToken===auth.accessToken && authRef.current.refreshToken===auth.refreshToken;
+    if (refreshing.current?.unchanged()) return refreshing.current.promise;
+    if (!force && auth.accessToken && auth.tokenExpiry>Date.now()+900000) return Promise.resolve(auth.accessToken);
+    const promise=Promise.resolve().then(async()=>{
+      try {
+        if (!auth.refreshToken||!auth.clientId||!auth.clientSecret) throw Error("eBay の接続情報がありません");
+        const data=await ebayRefreshAccessToken(auth);
+        if (!unchanged()) throw Error("eBay の接続が変わりました");
+        if (!data.access_token) throw Error("eBay の接続を更新できませんでした");
+        const next={...authRef.current,accessToken:data.access_token,tokenExpiry:Date.now()+(data.expires_in||7200)*1000};
+        authRef.current=next;
+        setEbayAuth(next);
+        return next.accessToken;
+      } catch(e) {
+        if (!force && unchanged() && auth.accessToken && auth.tokenExpiry>Date.now()) return auth.accessToken;
+        throw Object.assign(e,{auth:true});
+      } finally {
+        if (refreshing.current?.promise===promise) refreshing.current=null;
+      }
+    });
+    refreshing.current={unchanged,promise};
+    return promise;
+  },[]);
+
+  const [result,setResult]=useState({orders:null,at:null,loading:false,error:null});
+  const checking=useRef(null), lastToken=useRef(), revision=useRef(0);
+  const onOrders=React.useCallback(orders=>{
+    revision.current++;
+    setResult({orders,at:Date.now(),loading:false,error:null});
+    updateCheck((s,d)=>({connectedAt:d}));
+  },[]);
+  const checkOrders=React.useCallback(()=>{
+    if (checking.current) return checking.current;
+    lastToken.current=authRef.current.accessToken;
+    const start=revision.current;
+    const controller=new AbortController();
+    let timer;
+    setResult(prev=>({...prev,loading:true}));
+    const fetchOrders=async()=>{
+      for (let attempt=0;attempt<2;attempt++) {
+        const token=await ensureEbayAuth(attempt===1);
+        if (controller.signal.aborted) return;
+        lastToken.current=token;
+        try {
+          const data=await ebayFetchOrders(token,controller.signal);
+          if (authRef.current.accessToken!==token) throw Error("eBay の接続が変わりました");
+          return data.orders;
+        } catch(e) {
+          if (attempt || e.status!==401 || controller.signal.aborted || authRef.current.accessToken!==token) throw e;
+        }
+      }
+    };
+    const timeout=new Promise((_,reject)=>{
+      timer=setTimeout(()=>{
+        reject(Error("60秒以内に注文を取得できませんでした"));
+        controller.abort();
+      },60000);
+    });
+    checking.current=Promise.race([fetchOrders(),timeout]).then(orders=>{
+      if (start===revision.current) onOrders(orders);
+    }).catch(error=>{
+      if (start===revision.current) setResult(prev=>({...prev,loading:false,error}));
+    }).finally(()=>{
+      clearTimeout(timer);
+      checking.current=null;
+      // 別の接続への切り替えが取得中に重なった場合だけ、新しい接続で取り直す。
+      const token=authRef.current.accessToken;
+      if (token && token!==lastToken.current) checkOrders();
+    });
+    return checking.current;
+  },[]);
+  useEffect(()=>{
+    if (!loaded) return;
+    const tick=()=>{
+      updateCheck(()=>({}));
+      ensureEbayAuth().catch(e=>console.warn("Token refresh failed:",e.message));
+    };
+    tick();
+    const timer=setInterval(tick,600000);
+    return ()=>clearInterval(timer);
+  },[loaded]);
+  useEffect(()=>{
+    if (!loaded || lastToken.current===ebayAuth.accessToken) return;
+    checkOrders();
+  },[loaded,ebayAuth.accessToken]);
+  const check={store,day,result,checkFailed,snooze,onListings,onOrders,checkOrders};
   const handleSave = (form) => {
     setItems(p => {
       const saved = form.id ? form : { ...form, id:genId(), managementNumber:nextNo(p) };
@@ -5989,6 +6369,7 @@ function App() {
     const a=document.createElement("a");
     a.href=URL.createObjectURL(new Blob([JSON.stringify(items,null,2)],{type:"application/json"}));
     a.download=`ebay_data_${new Date().toISOString().slice(0,10)}.json`; a.click();
+    updateCheck((s,d)=>({exportAt:d}));
   };
 
   const globalStyle = `
@@ -6018,7 +6399,7 @@ function App() {
           {oauthMsg}
         </div>
       )}
-      <DesktopApp
+      <DesktopApp check={check}
         items={items} onSave={handleSave} onDelete={handleDelete}
         onReturn={handleReturnOpen} onReturnConfirm={handleReturnConfirm}
         onRelist={handleRelist}
