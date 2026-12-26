@@ -173,15 +173,37 @@ function buildAuthUrl({ clientId, ruName }) {
   return EBAY_AUTH_URL + "?" + params.toString();
 }
 
+function orderState(order) {
+  const state = order.cancelStatus?.cancelState;
+  if (state === "CANCELED" || state === "CANCELLED") return "canceled";
+  if (state === "IN_PROGRESS") return "canceling";
+  if (order.orderPaymentStatus === "FULLY_REFUNDED") return "refunded";
+  if (order.orderPaymentStatus === "PARTIALLY_REFUNDED") return "partial";
+  return "";
+}
+
 async function ebayFetchOrders(accessToken) {
-  const res = await fetch("/api/ebay-api", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url:"https://api.ebay.com/sell/fulfillment/v1/order?limit=50", accessToken }),
-  });
-  const payload = await res.json().catch(()=>({}));
-  if (!res.ok) { const e = payload.data || payload; throw new Error(e?.errors?.[0]?.message || `Fulfillment API error: ${res.status}`); }
-  return payload.data || payload;
+  const byId = new Map();
+  let received = 0, total;
+  for (let offset=0; offset<200*50; offset+=200) {
+    const res = await fetch("/api/ebay-api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url:"https://api.ebay.com/sell/fulfillment/v1/order?limit=200&offset="+offset, accessToken }),
+    });
+    const payload = await res.json().catch(()=>({}));
+    if (!res.ok) { const e = payload.data || payload; throw new Error(e?.errors?.[0]?.message || `Fulfillment API error: ${res.status}`); }
+    const data = payload.data || payload;
+    if (data.total != null) total = data.total;
+    const page = data.orders;
+    if (!Array.isArray(page) && total !== 0) throw Error("注文の一覧を取得できませんでした");
+    if (total === 0) return {orders:[]};
+    if (!page.length && received < total) throw Error("注文の一覧が途中で途切れました");
+    received += page.length;
+    for (const order of page) if (!byId.has(order.orderId)) byId.set(order.orderId,order);
+    if (total == null ? page.length < 200 : received >= total) return {orders:[...byId.values()]};
+  }
+  throw Error("注文の一覧が50ページを超えました");
 }
 
 async function ebayFetchTransactions(accessToken) {
@@ -202,7 +224,7 @@ async function ebayFetchTransactionByOrder(accessToken, orderId) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url, accessToken }),
   });
-  if (!res.ok) return { transactions: [] };
+  if (!res.ok) throw Error("Finances API error: "+res.status);
   const payload = await res.json().catch(()=>({}));
   return payload.data || payload;
 }
@@ -931,6 +953,30 @@ function planLinkCandidates(target,items,activeIds,otherIds,loaded){
   return {details,green:green?.item,undecided:undecided.map(r=>r.item)};
 }
 
+function hasSaleRecord(item) {
+  return !!((item.saleDate && !item.saleDate.startsWith("1900")) ||
+    item.status === "sold" || item.status === "returned" || item.ebaySynced);
+}
+
+function canBundle(item) {
+  if (!hasSaleRecord(item)) return true;
+  alert("売れた記録がある品は、まとめ売りに入れられません（シートの番号 "+item.managementNumber+"）");
+  return false;
+}
+
+function clearSaleForJunk(item) {
+  return {
+    ...item,
+    salePrice:"", saleDate:"", saleShipping:"", destination:"other",
+    actualEbayFeeUSD:"", actualPromoFeeUSD:"",
+    actualDdpFee:"", ddpSurcharge:"",
+    shippingConfirmed:false, ddpConfirmed:false,
+    refundDate:"", refundUSD:"", refundExchangeRate:"", refundType:"none",
+    refundRateLocked:false, refundRateNotFetched:false,
+    returnShippingJPY:"", returnDate:"", returnNotes:"",
+  };
+}
+
 function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, ebayAuth, onListingRefresh }) {
   const isBundleMember = !!(initial.bundleGroupId && !initial.isBundleLeader);
   const [form, setForm] = useState({
@@ -938,7 +984,7 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, ebayAut
     ...initial,
     // 出品中・未出品・保管中は実費フィールドをクリア（残留値がプロモ率を無効化するのを防ぐ）
     // ただしeBay同期済みの場合はクリアしない
-    ...((initial.status !== "sold" && initial.status !== "returned" && !initial.ebaySynced) ? {
+    ...((!initial.isJunk && initial.status !== "sold" && initial.status !== "returned" && !initial.ebaySynced) ? {
       actualEbayFeeUSD: "",
       actualPromoFeeUSD: "",
     } : {}),
@@ -1004,20 +1050,16 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, ebayAut
   };
   const tog  = k => () => setForm(p => ({ ...p, [k]: !p[k] }));
 
-  const handleJunkToggle = () => setForm(p => {
-    if (p.isJunk) return { ...p, isJunk: false };
-    // 損切りON → 売却関連フィールドを全クリア
-    return {
-      ...p, isJunk: true,
-      salePrice:"", saleDate:"", saleShipping:"", destination:"other",
-      actualEbayFeeUSD:"", actualPromoFeeUSD:"",
-      actualDdpFee:"", ddpSurcharge:"",
-      shippingConfirmed:false, ddpConfirmed:false,
-      refundDate:"", refundUSD:"", refundExchangeRate:"", refundType:"none",
-      refundRateLocked:false, refundRateNotFetched:false,
-      returnShippingJPY:"", returnDate:"", returnNotes:"",
-    };
-  });
+  const handleJunkToggle = tog("isJunk");
+  const enteringJunk = form.isJunk && !initial.isJunk;
+  const saveForm = () => {
+    if (enteringJunk && hasSaleRecord(initial) &&
+        !window.confirm("売れた記録（売れた日・値段・送料・手数料。返品の品は返金・返送料も）が消えます。戻せません。続けますか")) return;
+    const next = finishGalleryNo();
+    if (enteringJunk) return onSave({...clearSaleForJunk(next), ddpSurcharge:"0"});
+    if (next.isJunk) return onSave(next);
+    onSave({...next, ddpSurcharge:form.destination==="us"?autoDdp:"0"});
+  };
 
   // 実費入力時に手数料率を逆算して自動反映
   const handleActualEbayFee = e => {
@@ -1109,7 +1151,7 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, ebayAut
 
   const autoDdp = form.destination === "us"
     ? ddpCalc(form.salePrice, form.category).toFixed(2) : "0";
-  const calcItem = { ...form, ddpSurcharge: form.destination==="us" ? autoDdp : 0 };
+  const calcItem = enteringJunk ? clearSaleForJunk(form) : { ...form, ddpSurcharge: form.destination==="us" ? autoDdp : 0 };
   const c = calcFull(calcItem);
 
   // Offer comparison
@@ -1549,7 +1591,7 @@ function ItemForm({ onSave, onCancel, initial={}, allItems=[], settings, ebayAut
             {feeWarn && <div style={{ background:C.amberLo, border:`1px solid ${C.amber}40`, borderRadius:8, padding:"8px 12px", fontFamily:C.jp, fontSize:12, color:C.amber }}>⚠️ 実績手数料未入力。空欄のまま保存すると概算値が使われます。</div>}
             {catError && <div style={{ background:"#fffbe6", border:"1px solid #f5a623", borderRadius:8, padding:"8px 12px", fontFamily:C.jp, fontSize:12, color:"#b07800" }}>⚠️ カテゴリが選択されていません。選択してから保存してください。</div>}
             <div style={{ display:"flex", gap:10 }}>
-              <button onClick={()=>{ if(catError) return; onSave({ ...finishGalleryNo(), ddpSurcharge:form.destination==="us"?autoDdp:"0" }); }}
+              <button onClick={()=>{ if(!catError) saveForm(); }}
                 style={btnS("primary",{ flex:1, justifyContent:"center", padding:13, fontSize:15, opacity:catError?0.4:1 })}>
                 {initial.id?"更新する":"追加する"}
               </button>
@@ -2077,7 +2119,7 @@ function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, setting
         </div>
         {showAddPicker && (() => {
           const bundleIds = new Set(costs.map(c=>c.id));
-          const candidates = (allItems||[]).filter(i => !i.bundleGroupId && !bundleIds.has(i.id) && i.status!=="purchaseReturned");
+          const candidates = (allItems||[]).filter(i => !hasSaleRecord(i) && !i.bundleGroupId && !bundleIds.has(i.id) && i.status!=="purchaseReturned");
           return (
             <div style={{ marginBottom:12, padding:"10px 12px", background:C.accentLo, borderRadius:9, border:`1px dashed ${C.accent}50` }}>
               <div style={{ fontFamily:C.jp, fontSize:11, color:C.muted, marginBottom:8 }}>追加する商品を選択</div>
@@ -2085,7 +2127,7 @@ function BundleEditForm({ leader, members, onSave, onCancel, onDissolve, setting
                 <div style={{ fontFamily:C.jp, fontSize:12, color:C.muted }}>追加できる商品がありません</div>
               ) : candidates.map(i => (
                 <div key={i.id} onClick={()=>{
-                  onAddMember(i.id);
+                  if (!onAddMember(i.id)) return;
                   setCosts(p=>[...p,{id:i.id,name:i.productName||"—",cost:String(i.cost||0),storageShipping:String(i.storageShipping||0),managementNumber:i.managementNumber,purchaseUrl:i.purchaseUrl||"",serialNumber:i.serialNumber||""}]);
                   setShowAddPicker(false);
                 }} style={{ padding:"6px 10px", borderRadius:7, cursor:"pointer", display:"flex", gap:8, alignItems:"center", fontFamily:C.jp, fontSize:12, color:C.text, marginBottom:4, background:C.card }}
@@ -2429,6 +2471,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   const [localItems, setLocalItems] = useState(items);
   useEffect(() => { setLocalItems(items); }, [items]);
   const [txMap,    setTxMap]    = useState({});
+  const [failedFees,setFailedFees] = useState(new Set());
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [selectedListing, setSelectedListing] = useState(null);
   const [tab,      setTab]      = useState("active");
@@ -2466,10 +2509,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
           }),
           ebayFetchAdRateMap(ebayAuth.accessToken).catch(() => ({ itemMap: {}, defaultRate: null })),
         ]);
-        const filteredOrders = (ordersData.orders || []).filter(
-          order => order.cancelStatus?.cancelState !== "CANCELLED"
-        );
-        setOrders(filteredOrders);
+        setOrders(ordersData.orders);
         if (listingXmlPages.length) {
           const parsed = listingXmlPages.map(xml => parseActiveListingsXml(xml));
           setActiveListings(parsed.flatMap(p => p.listings));
@@ -2478,7 +2518,10 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
         }
         onAdRateMapChange(fetchedAdRateMap || { itemMap: {}, defaultRate: null });
         const map = {};
-        await Promise.allSettled(filteredOrders.map(async order => {
+        const failed = new Set();
+        const linkedIds = new Set(items.filter(i=>i.ebaySynced).map(i=>i.ebayOrderId));
+        const queue = ordersData.orders.filter(o=>orderState(o)!=="canceled" || linkedIds.has(o.orderId)).values();
+        const fetchFee = async order => {
           try {
             const txData = await ebayFetchTransactionByOrder(ebayAuth.accessToken, order.orderId);
             const txs = txData.transactions || [];
@@ -2490,8 +2533,12 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
             );
             const promoFeeMax = promoTxs.length > 0 ? Math.max(...promoTxs.map(t => Math.abs(+t.amount?.value || 0))) : null;
             if (saleTx) map[order.orderId] = { ...saleTx, _promoFee: promoFeeMax != null ? promoFeeMax.toFixed(2) : null, _adFeeTxs: promoTxs };
-          } catch(_) {}
+          } catch(_) { failed.add(order.orderId); }
+        };
+        await Promise.all(Array.from({length:5}, async () => {
+          for (const order of queue) await fetchFee(order);
         }));
+        setFailedFees(failed);
         setTxMap({...map});
       } catch(e) {
         setError(e.message);
@@ -2714,6 +2761,8 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       } catch(_) {}
     }
     const rateFetched = exchangeRate !== fallbackRate;
+    const number = itemNo(appItem);
+    const replaceCanceledUrl = number !== String(p.itemId) && canceledIds.has(number);
     const patch = {
       ...appItem,
       saleDate:           p.saleDate,
@@ -2721,7 +2770,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       saleShipping:       p.saleShipping,
       destination:        p.isUS ? "us" : "other",
       ddpSurcharge:       p.isUS ? ddpCalc(p.salePrice, appItem.category==="bundle" ? appItem.originalCategory : appItem.category).toFixed(2) : "0",
-      ebayUrl:            appItem.ebayListingLinked ? appItem.ebayUrl : (p.itemId ? `https://www.ebay.com/itm/${p.itemId}` : appItem.ebayUrl),
+      ebayUrl:            appItem.ebayListingLinked && !replaceCanceledUrl ? appItem.ebayUrl : (p.itemId ? `https://www.ebay.com/itm/${p.itemId}` : appItem.ebayUrl),
       ebayTitle:          p.title,
       status:             "sold",
       actualEbayFeeUSD:   p.isUS ? (p.ebayFee !== "0" ? p.ebayFee : "") : "0",
@@ -2756,9 +2805,13 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     setSelectedOrder(null);
   };
 
-  const handleUnlink = (appItem) => {
+  const handleUnlink = (appItem, relist=false) => {
     if (!appItem) return;
-    if (!window.confirm("紐づけを解除しますか？\n売却情報がリセットされます。")) return;
+    if (relist) {
+      const [,month,day] = (appItem.saleDate || "").split("-");
+      const date = month && day ? +month+"月"+ +day+"日" : "日付なし";
+      if (!window.confirm(`シートの番号 ${appItem.managementNumber} の売れた記録（$${appItem.salePrice}・${date}。返金の記録も）と、古い出品の番号を空にして「出品中」に戻します。eBay は変わりません。続けますか`)) return;
+    } else if (!window.confirm("紐づけを解除しますか？\n売却情報がリセットされます。")) return;
     const patch = {
       ...appItem,
       ...clearOrderListing(appItem),
@@ -2773,6 +2826,15 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       exchangeRateLocked: false,
       rateNotFetched: false,
       status: "unsold",
+      ...(relist ? {
+        ebayUrl:"", ebayTitle:"", ebayListingItemId:"", ebayListingLinked:false,
+        actualDdpFee:"", ddpSurcharge:"0", refundDate:"", refundUSD:"",
+        refundExchangeRate:"", returnShippingJPY:"", refundType:"none",
+        refundRateLocked:false, refundRateNotFetched:false,
+        ...(parseFloat(appItem.ebayFeeRate) === 0 ? {
+          ebayFeeRate:getCatSettings(appItem.category==="bundle" ? appItem.originalCategory : appItem.category, settings).ebayPct
+        } : {}),
+      } : {}),
     };
     onApply(patch);
     setLocalItems(prev => prev.map(i => i.id === patch.id ? patch : i));
@@ -2786,6 +2848,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
       });
     }
     setSelectedOrder(null);
+    if (relist) showToast("出し直した出品を「出品紐付け」で結び、そのあと新しい注文を結んでください");
   };
 
   // 紐づけ済み判定: items の ebayOrderId と orders の orderId を照合
@@ -2797,7 +2860,12 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     if (linkedItem) linkedItemByRowKey[row._rowKey] = linkedItem;
   });
 
-  const pendingOrdersAll = orderRows.filter(o => !linkedItemByRowKey[o._rowKey]);
+  const canceledOrders = orders.filter(o=>orderState(o)==="canceled");
+  const canceledIds = new Set(canceledOrders.flatMap(o=>(o.lineItems||[]).map(l=>String(l.legacyItemId||""))).filter(Boolean));
+  const linkedIds = new Set(Object.values(linkedItemByRowKey).map(i=>i.ebayOrderId));
+  const omitted = canceledOrders.filter(o=>!linkedIds.has(o.orderId));
+  const feeMissing = o => orderState(o)!=="canceled" && (failedFees.has(o.orderId) || !txMap[o.orderId]);
+  const pendingOrdersAll = orderRows.filter(o => orderState(o)!=="canceled" && !linkedItemByRowKey[o._rowKey]);
   const pendingOrders = pendingOrdersAll.filter(o => !hiddenOrderIds.includes(o._rowKey));
   const hiddenOrders = pendingOrdersAll.filter(o => hiddenOrderIds.includes(o._rowKey));
   const linkedOrders  = orderRows.filter(o => linkedItemByRowKey[o._rowKey]);
@@ -2814,7 +2882,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     return !i.isJunk &&
       !i.ebaySynced &&
       !i.ebayListingLinked &&
-      i.status === "unlisted" &&
+      (i.status === "unlisted" || (i.status === "unsold" && (itemNo(i)==="" || canceledIds.has(itemNo(i))))) &&
       (!i.bundleGroupId || isBundleLeader);
   });
 
@@ -2925,7 +2993,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   const candidateView=(target,visible,order)=>{
     if(!target) return {list:[]};
     const activeIds=new Set(activeListings.map(l=>String(l.itemId)));
-    const otherIds=new Set(orderRows.filter(o=>o._rowKey!==order?._rowKey).map(o=>String(o.lineItems?.[o._lineIndex]?.legacyItemId||"")));
+    const otherIds=new Set(orderRows.filter(o=>orderState(o)!=="canceled" && o._rowKey!==order?._rowKey).map(o=>String(o.lineItems?.[o._lineIndex]?.legacyItemId||"")));
     const {details,green,undecided}=planLinkCandidates(target,localItems,activeIds,otherIds,!listingError);
     const notice=undecided.length?"番号の合う商品が決まりません（シートの番号："+sheetNumbers(undecided)+"）":
       green&&!visible.includes(green)?"番号の合う商品はシートの番号 "+green.managementNumber+" です（この候補には出ていません）":"";
@@ -2936,8 +3004,16 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
   const selectedLine=selectedOrder?.lineItems?.[selectedOrder._lineIndex];
   const orderView=candidateView(selectedOrder&&{...parseOrder(selectedOrder),title:selectedLine?.title},candidates,selectedOrder);
 
-  const CandidateCard = ({ item, detail, onClick }) => {
-    const {badge,display,numbers,question}=detail;
+  const CandidateCard = ({ item, detail, order, onClick }) => {
+    const {badge,display,numbers}=detail;
+    const questions = [detail.question];
+    if (order) {
+      const state = orderState(order);
+      if (state==="canceling") questions.push("この注文は、キャンセルの手続き中です。結びますか");
+      if (state==="refunded") questions.push("この注文は、全額返金されています。結びますか");
+      if (feeMissing(order)) questions.push("手数料を取れていません。売値や手数料が空欄のまま結ばれます。結びますか");
+    }
+    const question = questions.filter(Boolean).join("\n");
     const color=!badge?C.border:detail.rank===0?C.green:C.amber;
     return (
     <div style={{ borderRadius:12, border:"2px solid "+color, background:!badge?C.card:detail.rank===0?C.greenLo:C.amberLo, overflow:"hidden" }}>
@@ -2973,6 +3049,15 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
     const p = parseOrder(order);
     const linkedItem = linkedItemByRowKey[order._rowKey];
     const listingLinkedItem = !linked ? findListingLinkedMatch(p) : null;
+    const state = orderState(order);
+    const label = {canceled:"キャンセルされた注文",canceling:"キャンセルの手続き中",refunded:"全額返金",partial:"一部返金"}[state];
+    const relist = state==="canceled" && !linkedItem?.shippingConfirmed && !linkedItem?.ddpConfirmed;
+    const badges = <>
+      {label && <div style={{fontSize:12,fontWeight:700,color:["canceled","refunded"].includes(state)?C.red:C.amber}}>
+        {label}{state!=="canceled" && p.lineCount>1 && "（この注文のどれかの品）"}
+      </div>}
+      {feeMissing(order) && <div style={{fontSize:12,fontWeight:700,color:C.amber}}>手数料を取れませんでした</div>}
+    </>;
     if (selected) return (
       <div style={{ borderRadius:12, border:`2px solid ${C.accent}`, background:C.accentLo, overflow:"hidden", width:"100%" }}>
         <div style={{ width:"100%", aspectRatio:"1/1", background:C.bg, display:"flex", alignItems:"center", justifyContent:"center", overflow:"hidden" }}>
@@ -2981,6 +3066,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
             : <div style={{ color:C.muted, fontFamily:C.jp, fontSize:11 }}>画像なし</div>}
         </div>
         <div style={{ padding:"12px 14px" }}>
+          {badges}
           <div style={{ fontFamily:C.jp, fontSize:13, fontWeight:700, color:C.text, marginBottom:8, overflow:"hidden", display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical" }}>{p.title}</div>
           <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center" }}>
             <span style={{ fontFamily:C.num, fontSize:12, color:C.accent, fontWeight:700 }}>
@@ -3005,6 +3091,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
         <div style={{ display:"flex", alignItems:"flex-start", gap:10 }}>
           <Thumb src={p.imageUrl} />
           <div style={{ flex:1, minWidth:0 }}>
+            {badges}
             <div style={{ fontFamily:C.jp, fontSize:13, fontWeight:600, color:C.text, marginBottom:4, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
               {p.title}
             </div>
@@ -3037,9 +3124,13 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
               </div>
             )}
           </div>
-          {linked && linkedItem && (
-            <button style={btnS("danger",{fontSize:11,padding:"5px 12px",flexShrink:0})}
-              onClick={e=>{ e.stopPropagation(); onApply(linkedItem); }}>解除</button>
+          {linked && linkedItem && (linkedItem.status==="returned" ?
+            <span style={{fontSize:12}}>返品で記録済み</span> :
+            <div style={{maxWidth:240}}>
+              <button style={btnS("danger",{fontSize:11,padding:"5px 12px",flexShrink:0})}
+                onClick={e=>{ e.stopPropagation(); onApply(linkedItem,relist); }}>{relist?"売却を取り消して、売り直しにする":"解除"}</button>
+              {state==="canceled" && !relist && <div style={{fontSize:11,color:C.amber}}>送料・関税が確定しています。解除したあと、編集画面で送料と確定の印を見てください</div>}
+            </div>
           )}
           {!linked && (
             <button style={btnS("primary",{fontSize:11,padding:"5px 12px",flexShrink:0})}
@@ -3229,6 +3320,12 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
                 <button style={tabS(soldTab==="linked")} onClick={()=>setSoldTab("linked")}>紐付け済み（{linkedOrders.length}）</button>
                 <button style={tabS(soldTab==="hidden")} onClick={()=>setSoldTab("hidden")}>非表示（{hiddenOrders.length}）</button>
               </div>
+              {soldTab==="unlinked" && omitted.length>0 && (
+                <details style={{fontSize:12,color:C.muted,maxHeight:140,overflowY:"auto",flexShrink:0}}>
+                  <summary style={{cursor:"pointer"}}>キャンセル済みの注文 {omitted.length}件は出していません</summary>
+                  {omitted.map(o=><div key={o.orderId}>{o.orderId}　{o.creationDate?.slice(0,10)}　{o.lineItems?.map(l=>l.title).join(" / ")}</div>)}
+                </details>
+              )}
               {soldTab === "unlinked" && (
                 <TwoColumnLinker
                   leftLabel=" eBay売却済み注文から選んでください"
@@ -3247,7 +3344,7 @@ function EbaySyncModal({ items, ebayAuth, onClose, onApply, settings, adRateMap,
                       </div>
                     ))}
                   renderCandidate={item => (
-                    <CandidateCard key={item.id} item={item} detail={orderView.details.get(item.id)}
+                    <CandidateCard key={item.id} item={item} order={selectedOrder} detail={orderView.details.get(item.id)}
                       onClick={()=>handleLink(selectedOrder,item)}/>
                   )}
                 />
@@ -4326,7 +4423,7 @@ function DesktopTable({ items, selectedId, selectedBundleId, onRowClick, onBundl
     const bundleBg = indent ? "#f0f1ff" : "transparent";
     const rowBg = isSel ? C.accentLo : isChk ? "#eef3ff" : bundleBg;
     const handleRowClick = (e) => {
-      if (selecting) { e.preventDefault(); setSelSet(prev=>prev.includes(item.id)?prev.filter(id=>id!==item.id):[...prev,item.id]); }
+      if (selecting) { e.preventDefault(); if (!canBundle(item)) return; setSelSet(prev=>prev.includes(item.id)?prev.filter(id=>id!==item.id):[...prev,item.id]); }
       else if (item.bundleGroupId) { onBundleHeaderClick(item.bundleGroupId); }
       else onRowClick(item);
     };
@@ -4340,7 +4437,7 @@ function DesktopTable({ items, selectedId, selectedBundleId, onRowClick, onBundl
     };
     return (<>
       <tr onClick={handleRowClick}
-        style={{ background:rowBg, cursor:"pointer", borderBottom: isLastInBundle ? `3px solid ${C.accent}40` : `1px solid ${C.border}`, transition:"background .08s" }}
+        style={{ opacity:selecting && hasSaleRecord(item) ? .45 : 1, background:rowBg, cursor:"pointer", borderBottom: isLastInBundle ? `3px solid ${C.accent}40` : `1px solid ${C.border}`, transition:"background .08s" }}
         onMouseEnter={e=>{if(!isSel&&!isChk&&!indent)e.currentTarget.style.background="#f4f5fc";}}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave2}>
@@ -5182,7 +5279,7 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
   // まとめ売り作成 → 即バンドル化＋右パネルで編集
   const handleBundleSale = (selectedItems) => {
     const gid = genId();
-    onCreateBundle(gid, selectedItems);
+    if (!onCreateBundle(gid, selectedItems)) return;
     setSelectedBundleGroupId(gid);
     setSelectedId(null);
     setSaved(false);
@@ -5214,7 +5311,7 @@ function DesktopApp({ saveFailed,onRevo,verifyRevo,items, onSave, onDelete, onRe
                 showToast("開いているアイテムを閉じてから（キャンセルか『新規追加』を押す）");
               }
             }}>💴 実費取込<input type="file" accept=".csv" onChange={readCosts} style={{display:"none"}}/></label>
-          <label style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}>📥 取込<input type="file" accept=".json" onChange={onImport} style={{display:"none"}}/></label>
+          <label style={btnS("secondary",{fontSize:12,cursor:"pointer",padding:"5px 14px"})}>📥 取込<input type="file" accept=".json" onChange={e=>onImport(e,openNewForm)} style={{display:"none"}}/></label>
           {items.length>0&&<button onClick={onExport} style={btnS("secondary",{fontSize:12,padding:"5px 14px"})}>📤 出力</button>}
           <button onClick={openNewForm} style={btnS("primary",{fontSize:13,padding:"5px 16px"})}><Plus size={13}/> 新規追加</button>
         </div>
@@ -5599,6 +5696,7 @@ function App() {
     setSplitItem(null);
   };
   const handleCreateBundle = (gid, selectedItems) => {
+    if (!selectedItems.every(canBundle)) return false;
     const combinedName = selectedItems.map(i=>i.productName||"—").join(" + ");
     setItems(p => p.map(i => {
       const sel = selectedItems.find(s=>s.id===i.id);
@@ -5612,9 +5710,13 @@ function App() {
                  salePrice:"", saleShipping:"", originalStatus:i.status, status:selectedItems[0].status };
       }
     }));
+    return true;
   };
   const handleBundleAddMember = (groupId, itemId) => {
+    const item = latestItems.current.find(i=>i.id===itemId);
+    if (!item || !canBundle(item)) return false;
     setItems(p => p.map(i => i.id===itemId ? {...i, bundleGroupId:groupId, isBundleLeader:false, salePrice:"", saleShipping:""} : i));
+    return true;
   };
   const handleBundleDissolve = (groupId) => {
     if (!window.confirm("まとめ売りを解除しますか？\nメンバー商品の売上情報はリセットされます。")) return;
@@ -5641,14 +5743,14 @@ function App() {
       }
     }));
   };
-  const handleImport = (e) => {
+  const handleImport = (e,openNewForm) => {
     const file=e.target.files[0]; if(!file) return;
     const r=new FileReader();
     r.onload=(ev)=>{
       try {
         const d=JSON.parse(ev.target.result);
         if(!Array.isArray(d)){alert("形式が正しくありません");return;}
-        setItems(d.map(i=>{
+        const incoming = d.map(i=>{
           const hasSaleDate = !!(i.saleDate && i.saleDate !== "" && !i.saleDate.startsWith("1900"));
           let status = i.status || "unsold";
           if (hasSaleDate && status !== "returned") status = "sold";
@@ -5656,7 +5758,13 @@ function App() {
           // 旧データ移行: unlisted+オークレボIDなし → stored
           if (status === "unlisted" && !i.auctRevoId) status = "stored";
           return { ...i, id: i.id||genId(), status };
-        }));
+        });
+        const current = latestItems.current;
+        const count = list => list.length+"件（うち売却済み"+list.filter(i=>i.status==="sold").length+"件）";
+        if (!window.confirm("今："+count(current)+"→ ファイル："+count(incoming)+"。全部入れ替えます。今のデータの控えを先に落とします。続けますか")) return;
+        if (current.length) downloadBeforeImport(current,"JSON");
+        setItems(incoming);
+        openNewForm();
         alert(`✅ ${d.length}件を取り込みました`);
       } catch(e) { alert("読み込み失敗"); }
     };
