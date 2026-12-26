@@ -4539,15 +4539,15 @@ function parseAucrevo(text) {
 }
 
 const revoBrands=[
-  /グッチ|(?<![a-z])gucci(?![a-z])/i, /エルメス|(?<![a-z])herm[eè]s(?![a-z])/i,
-  /ロンジン|(?<![a-z])longines(?![a-z])/i, /ホイヤー|(?<![a-z])(?:tag)?heuer(?![a-z])/i,
-  /セイコー|(?<![a-z])seiko(?![a-z])/i, /オメガ|(?<![a-z])omega(?![a-z])/i,
-  /ハミルトン|(?<![a-z])hamilton(?![a-z])/i, /ラドー|(?<![a-z])rado(?![a-z])/i,
-  /オリス|(?<![a-z])oris(?![a-z])/i, /フェンディ|(?<![a-z])fendi(?![a-z])/i,
-  /ディオール|(?<![a-z])dior(?![a-z])/i, /ブルガリ|(?<![a-z])b[vu]lgari(?![a-z])/i
+  [/グッチ|(?<![a-z])gucci(?![a-z])/i,"Gucci"], [/エルメス|(?<![a-z])herm[eè]s(?![a-z])/i,"Hermes"],
+  [/ロンジン|(?<![a-z])longines(?![a-z])/i,"Longines"], [/ホイヤー|(?<![a-z])(?:tag)?heuer(?![a-z])/i,"TAG Heuer"],
+  [/セイコー|(?<![a-z])seiko(?![a-z])/i,"Seiko"], [/オメガ|(?<![a-z])omega(?![a-z])/i,"OMEGA"],
+  [/ハミルトン|(?<![a-z])hamilton(?![a-z])/i,"Hamilton"], [/ラドー|(?<![a-z])rado(?![a-z])/i,"Rado"],
+  [/オリス|(?<![a-z])oris(?![a-z])/i,"Oris"], [/フェンディ|(?<![a-z])fendi(?![a-z])/i,"Fendi"],
+  [/ディオール|(?<![a-z])dior(?![a-z])/i,"Dior"], [/ブルガリ|(?<![a-z])b[vu]lgari(?![a-z])/i,"Bvlgari"]
 ];
 function revoBrand(name){
-  const found=revoBrands.filter(re=>re.test(String(name??"").normalize("NFKC")));
+  const found=revoBrands.filter(([re])=>re.test(String(name??"").normalize("NFKC")));
   return found.length===1?found[0]:null;
 }
 function revoReview(name,item){
@@ -4555,14 +4555,15 @@ function revoReview(name,item){
   const brand=revoBrand(name), product=revoBrand(item.productName);
   if(!brand||!product) return "ブランドが分かりません";
   if(brand!==product) return "ブランドが違います";
-  const model=String(item.galleryModel??"").trim().replace(/[.*+?^$()|[\]{}\\]/g,"\\$&");
-  if(model&&!new RegExp("(?<![a-z0-9])"+model+"(?![a-z0-9]|\\.\\d)","i").test(name))
+  const model=String(item.galleryModel??"").trim();
+  const matches=m=>m&&new RegExp("(?<![a-z0-9])"+m.replace(/[.*+?^$()|[\]{}\\]/g,"\\$&")+"(?![a-z0-9]|\\.\\d)","i").test(name);
+  if(model&&!matches(model)&&!matches(revoModel(model)))
     return "品名に型番が見つかりません";
   return "";
 }
 const revoActive=i=>!i.isJunk && ["stored","unlisted"].includes(i.status);
 const revoSheets=list=>list.map(i=>i.managementNumber||"不明").join("、");
-function planAucrevo(text,items){
+function planAucrevo(text,items,records){
   return parseAucrevo(text).map(row=>{
     if(row.error) return row;
     const matches=items.filter(i=>{
@@ -4579,13 +4580,15 @@ function planAucrevo(text,items){
       (no && String(i.galleryNo??"").trim() && Number(i.galleryNo)===Number(no)) ||
       (model && String(i.galleryModel??"").trim()===model)));
     row={...row,item,key:JSON.stringify([row.code,item.id]),similar:revoSheets(similar)};
-    const review=revoReview(row.name,item);
+    let review=revoReview(row.name,item);
     if(current===row.code) return {...row,review,existing:true,duplicate:revoSheets(others)};
     if(current) return skip("違う番号が入っている（"+current+"）");
     if(others.length) return skip("ほかの商品（"+revoSheets(others)+"）に入っている");
     if(item.isJunk) return skip("損切り");
     if(item.bundleGroupId) return skip("まとめ売り");
     if(!revoActive(item)) return skip("自宅保管・未出品以外の商品");
+    if(records?.some(r=>r.no===row.num&&r.id!==item.id))
+      review=[review,"ファイルを作ったときと違う商品かもしれません"].filter(Boolean).join("、");
     return {...row,review,eligible:true};
   });
 }
@@ -4727,10 +4730,182 @@ function RevoLabels({rows,verify,saveFailed,settings,setSettings}){
   </>;
 }
 
+const revoCsvKey="ebay_aucrevo_csv";
+function revoCsvSnapshot(){
+  try{
+    const raw=localStorage.getItem(revoCsvKey);
+    const records=raw===null?[]:JSON.parse(raw);
+    if(!Array.isArray(records)||!records.every(r=>r&&typeof r.id==="string"&&r.id.trim()&&
+      Number.isInteger(r.no)&&r.no>=1&&typeof r.at==="string"&&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(r.at)&&auctionDateValid(r.at.slice(0,10))&&Number.isFinite(Date.parse(r.at)))) return null;
+    return {raw,records};
+  }catch{ return null; }
+}
+function readRevoCsv(){
+  return revoCsvSnapshot()?.records??null;
+}
+function writeRevoCsv(records){
+  try{
+    const json=JSON.stringify(records);
+    localStorage.setItem(revoCsvKey,json);
+    return localStorage.getItem(revoCsvKey)===json;
+  }catch{ return false; }
+}
+function revoModel(value){
+  const model=String(value??"").normalize("NFKC").trim();
+  return model==="バルボア"?"Balboa":model;
+}
+const revoPad=n=>String(n).padStart(2,"0");
+function planRevoCsv(items,records,names){
+  const counts=new Map();
+  for(const item of items){
+    const n=Number(item.managementNumber);
+    counts.set(n,(counts.get(n)||0)+1);
+  }
+  return items.filter(i=>i.category==="watch"&&i.status==="stored"&&!i.isJunk&&!i.bundleGroupId&&!revoNumber(i.auctRevoId))
+    .map(item=>{
+      const {id}=item, raw=String(item.managementNumber??"").trim(), no=Number(raw);
+      const errors=[], warnings=[];
+      if(!/^\d+$/.test(raw)||no<1||no>99999) errors.push("シートの番号は半角数字で1〜99999にしてください");
+      else if(counts.get(no)>1) errors.push("シートの番号が重なっています");
+      const order=errors.length?Infinity:no;
+      if(errors.length) errors.push("この品は手で登録し、7桁は商品の画面に入れてください");
+      const brand=revoBrand(item.productName)?.[1], model=revoModel(item.galleryModel);
+      const parts=[brand,/^[\x20-\x7e]+$/.test(model)?model:""].filter(Boolean);
+      const edited=Object.hasOwn(names,id);
+      const name=edited?names[id]:parts.join(" "), clean=name.trim();
+      if(!clean) errors.push("商品名が空です");
+      else if(!/^[\x20-\x7e]+$/.test(clean)) errors.push("商品名は半角の英数字と記号だけにしてください");
+      if(/[",]/.test(clean)) errors.push('商品名に , や " は使えません');
+      if(!edited&&parts.length<2) warnings.push("ブランド・型番の足りない部分を足してください");
+      if(item.relistFromId) warnings.push("再出品：もうオークレボにあるなら選ばない");
+      let latest=null, other=false;
+      if(records) for(const r of records){
+        if(r.id===id){
+          if(!latest||Date.parse(r.at)>Date.parse(latest.at)) latest=r;
+        }else if(r.no===no) other=true;
+      }
+      if(latest){
+        const d=new Date(latest.at);
+        warnings.push((d.getMonth()+1)+"/"+d.getDate()+" "+revoPad(d.getHours())+":"+revoPad(d.getMinutes())+" に作った・番号待ち");
+      }
+      if(other) warnings.push("同じ番号の別の商品で作った記録があります。オークレボを見てください");
+      return {id,item,no,order,name,errors,warnings,latest,other};
+    }).sort((a,b)=>a.order-b.order);
+}
+function downloadRevoCsv(rows,d){
+  const header=[0x8f,0xa4,0x95,0x69,0x96,0xbc,0x2c,0x83,0x69,0x83,0x93,0x83,0x6f,0x83,0x8a,0x83,0x93,0x83,0x4f,0x2c,0x90,0x94,0x97,0xca,13,10];
+  const body=rows.map(r=>r.name.trim()+","+r.no+",1\r\n").join("");
+  const bytes=new Uint8Array(header.length+body.length);
+  bytes.set(header);
+  for(let i=0;i<body.length;i++) bytes[header.length+i]=body.charCodeAt(i);
+  const a=document.createElement("a");
+  a.download="aucrevo_"+d.getFullYear()+revoPad(d.getMonth()+1)+revoPad(d.getDate())+"_"+revoPad(d.getHours())+revoPad(d.getMinutes())+".csv";
+  a.href=URL.createObjectURL(new Blob([bytes],{type:"text/csv"}));
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  return a.download;
+}
+
+function RevoCsv({items,history,setHistory,verify,saveFailed}){
+  const [names,setNames]=useState({}), [checks,setChecks]=useState(new Set());
+  const [editing,setEditing]=useState(null), [question,ask]=useState(null);
+  const [reset,setReset]=useState(false), [error,fail]=useState(""), [done,setDone]=useState("");
+  const rows=useMemo(()=>planRevoCsv(items,history,names),[items,history,names]);
+  const selected=rows.filter(r=>checks.has(r.id)&&(!r.errors.length||editing===r.id));
+  React.useLayoutEffect(()=>{
+    if(selected.length!==checks.size) setChecks(new Set(selected.map(r=>r.id)));
+  },[rows,editing,checks]);
+  const restart=()=>{
+    setReset(false);
+    if(!readRevoCsv()&&!writeRevoCsv([])) fail("作った記録を書けません");
+    else fail("");
+    setHistory(readRevoCsv());
+  };
+  const make=()=>{
+    fail("");
+    ask(null);
+    const fresh=revoCsvSnapshot();
+    setHistory(fresh?.records??null);
+    if(!fresh) return;
+    const chosen=planRevoCsv(items,fresh.records,names).filter(r=>checks.has(r.id));
+    const signature=JSON.stringify(chosen.map(r=>[r.id,r.no,r.name]));
+    if(!chosen.length||chosen.length!==checks.size||chosen.some(r=>r.errors.length)||
+      (question&&(question.raw!==fresh.raw||question.signature!==signature)))
+      return fail("中身が変わりました。もう一度見てください");
+    const waiting=chosen.filter(r=>r.latest).length, other=chosen.filter(r=>r.other).length;
+    if(!question&&(waiting||other)) return ask({raw:fresh.raw,signature,waiting,other});
+    if(saveFailed||!verify(chosen.map(({item})=>({item,code:""})))) return fail("保存を確認できませんでした");
+    const now=new Date(), at=now.toISOString();
+    const added=chosen.map(({id,no,name})=>({id,no,name:name.trim(),at}));
+    const current=revoCsvSnapshot();
+    if(!current||current.raw!==fresh.raw){
+      setHistory(current?.records??null);
+      return fail("中身が変わりました。もう一度見てください");
+    }
+    if(!writeRevoCsv(current.records.concat(added))){
+      setHistory(readRevoCsv());
+      return fail("作った記録を書けません");
+    }
+    const file=downloadRevoCsv(chosen,now);
+    setChecks(new Set());
+    setHistory(readRevoCsv());
+    setDone(chosen.length+"本のファイルを作りました（"+file+"）");
+  };
+  const button=btnS("secondary",{padding:"6px 10px"});
+  const disabled=!selected.length||saveFailed||!history||!!question;
+  return <>
+    <p>もう手で登録した時計は選ばないでください</p>
+    {!history&&(reset?<div>
+      <p>前に作った記録が消えます。オークレボの納品予定一覧に同じ時計がないか見てから使ってください</p>
+      <button style={button} onClick={restart}>新しく始める</button>{" "}
+      <button style={button} onClick={()=>setReset(false)}>やめる</button>
+    </div>:<button style={button} onClick={()=>setReset(true)}>記録を新しく始める</button>)}
+    <p><button style={button} disabled={!!question} onClick={()=>setChecks(new Set(rows.filter(r=>!r.errors.length&&!r.warnings.length).map(r=>r.id)))}>全部選ぶ</button>{" "}
+      <button style={btnS("primary",{opacity:disabled ? .45 : 1})} disabled={disabled} onClick={make}>{selected.length}本のファイルを作る</button></p>
+    {question&&<div style={{background:C.amberLo,padding:12}}>
+      {!!question.waiting&&<p>番号待ちが{question.waiting}本あります。もう一度作りますか</p>}
+      {!!question.other&&<p>同じ番号の別の商品で作った記録が{question.other}本あります。オークレボを見ましたか</p>}
+      <button style={button} disabled={!history||saveFailed} onClick={make}>もう一度作る</button>{" "}
+      <button style={button} onClick={()=>ask(null)}>やめる</button>
+    </div>}
+    {error&&<p style={{color:C.red}}>{error}</p>}
+    {done&&<p style={{lineHeight:1.8}}><b style={{color:C.green}}>{done}</b><br/>
+      ①オークレボの『CSVで納品予定連絡』を開く　②文字コードは Shift_JIS　③このファイルを選んで登録<br/>
+      ④届いたメールの本文を『メールを貼る・シール』に貼る</p>}
+    {!rows.length?<p>自宅保管で、オークレボの番号がない時計はありません</p>:
+      <table style={{tableLayout:"fixed",width:"100%",fontSize:12,textAlign:"left",borderSpacing:"6px 10px"}}>
+        <thead><tr>{["選択","仕入れ写真","シートの番号","シートの商品名","オークレボの商品名","知らせ"].map((s,i)=>
+          <th key={s} style={{width:[32,70,76,"21%","24%","auto"][i]}}>{s}</th>)}</tr></thead>
+        <tbody>{rows.map(({id,item,name,errors,warnings})=><tr key={id}>
+          <td><input type="checkbox" disabled={!!question||!!errors.length} checked={checks.has(id)} onChange={e=>{
+            const next=new Set(checks);
+            if(e.target.checked) next.add(id); else next.delete(id);
+            setChecks(next);
+          }}/></td>
+          <td><RevoPhoto item={item}/></td><td>{item.managementNumber}</td>
+          <td>{item.productName}{item.galleryNo&&<div>No.{item.galleryNo}　{item.galleryModel}</div>}</td>
+          <td><input style={inpS({width:"100%",boxSizing:"border-box"})} value={name} disabled={!!question}
+            onFocus={()=>setEditing(id)} onBlur={()=>setEditing(null)} onChange={e=>setNames({...names,[id]:e.target.value})}/></td>
+          <td>{errors.map(s=><div key={s} style={{color:C.red}}>{s}</div>)}
+            {warnings.map(s=><div key={s} style={{color:"#bb5500"}}>{s}</div>)}</td>
+        </tr>)}</tbody>
+      </table>}
+  </>;
+}
+
 function AucrevoModal({items,onClose,onApply,verify,saveFailed}){
   const [text,setText]=useState("");
   const [settings,setSettings]=useState(readLabelSettings);
-  const rows=useMemo(()=>planAucrevo(text,items),[text,items]);
+  const [csv,setCsv]=useState(false), [history,setHistory]=useState(readRevoCsv);
+  useEffect(()=>{
+    const sync=e=>{
+      if(e.key===null||e.key===revoCsvKey) setHistory(readRevoCsv());
+    };
+    window.addEventListener("storage",sync);
+    return ()=>window.removeEventListener("storage",sync);
+  },[]);
+  const rows=useMemo(()=>planAucrevo(text,items,history),[text,items,history]);
   const [checks,setChecks]=useState({}), [labels,setLabels]=useState({});
   const [message,setMessage]=useState(""), [error,setError]=useState("");
   const checked=r=>checks[r.key]?.review===r.review?checks[r.key].on:!r.review;
@@ -4748,6 +4923,15 @@ function AucrevoModal({items,onClose,onApply,verify,saveFailed}){
   const line={display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"};
   return <Modal title="📦 オークレボ" width={1000} closeOutside={false} onClose={onClose}>
     <div style={{fontFamily:C.jp,fontSize:13,color:C.text,overflowWrap:"anywhere"}}>
+      <div style={{...line,marginBottom:16}}>
+        <button style={btnS(csv?"primary":"secondary")} onClick={()=>setCsv(true)}>登録のファイルを作る</button>
+        <button style={btnS(csv?"secondary":"primary")} onClick={()=>setCsv(false)}>メールを貼る・シール</button>
+      </div>
+      {!history&&<p style={{color:C.red}}>作った記録が読めません</p>}
+      <div style={{display:csv?"block":"none"}}>
+        <RevoCsv {...{items,history,setHistory,verify,saveFailed}}/>
+      </div>
+      <div style={{display:csv?"none":"block"}}>
       <b>① オークレボのメールの本文を貼ってください</b>
       <textarea rows={5} value={text} onChange={e=>{setText(e.target.value);setChecks({});setLabels({});setError("");}}
         style={{width:"100%",margin:"8px 0 16px",border:"1px solid "+C.border,borderRadius:8,padding:10,boxSizing:"border-box"}}/>
@@ -4780,6 +4964,7 @@ function AucrevoModal({items,onClose,onApply,verify,saveFailed}){
         onChange={e=>setLabels({...labels,[r.key]:{review:r.review,on:e.target.checked}})}/>
         {r.code}　シート {r.num}　{r.name}{r.review&&<span style={{color:"#bb5500"}}>見て確かめて</span>}</label>)}
       <RevoLabels settings={settings} setSettings={setSettings} rows={printable.filter(marked)} verify={verify} saveFailed={saveFailed}/>
+      </div>
     </div>
   </Modal>;
 }
@@ -5461,14 +5646,15 @@ function App() {
     if(saveFailed) return {error:"前の変更が保存できていません"};
     if(splitItem||returnItem) return {error:"分割・返品の操作を終えてください"};
     const before=latestItems.current;
-    const allowed=new Map(planAucrevo(text,before).filter(r=>r.eligible&&keys.has(r.key)).map(r=>[r.key,r.review]));
+    const records=readRevoCsv();
+    const allowed=new Map(planAucrevo(text,before,records).filter(r=>r.eligible&&keys.has(r.key)).map(r=>[r.key,r.review]));
     const empty={error:"入れるものがなくなりました"};
     if(!allowed.size) return empty;
     downloadBeforeImport(before,"オークレボ");
     let saved=[];
     ReactDOM.flushSync(()=>{
       setItems(prev=>{
-        const targets=new Map(planAucrevo(text,prev)
+        const targets=new Map(planAucrevo(text,prev,records)
           .filter(r=>r.eligible&&allowed.get(r.key)===r.review).map(r=>[r.item,r]));
         saved=[];
         if(!targets.size) return prev;
