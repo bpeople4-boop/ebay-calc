@@ -379,13 +379,13 @@ const countSpecKeys = pairs => {
   return counts;
 };
 
-const getPhotoFillRows = (pairs,lines,checked,keyCounts) => pairs.filter(({key,kind,lineIndex},i)=>
-  kind==='look' && Object.hasOwn(PHOTO_FILL_ALLOWED,key) && checked[i]!==true &&
+const getPhotoFillRows = (pairs,lines,keyCounts) => pairs.filter(({key,kind,lineIndex})=>
+  kind==='look' && Object.hasOwn(PHOTO_FILL_ALLOWED,key) &&
   keyCounts.get(key)===1 && !lines[lineIndex].includes('\u0060'.repeat(3))
 );
 const PHOTO_FILL_KEEP_LOOK = ['Brand','Department'];
-const getPhotoFillBlankRows = (pairs,lines,checked,keyCounts) => pairs.filter(({key,kind,lineIndex},i)=>
-  kind==='look' && !PHOTO_FILL_KEEP_LOOK.includes(key) && checked[i]!==true &&
+const getPhotoFillBlankRows = (pairs,lines,keyCounts) => pairs.filter(({key,kind,lineIndex})=>
+  kind==='look' && !PHOTO_FILL_KEEP_LOOK.includes(key) &&
   keyCounts.get(key)===1 && !lines[lineIndex].includes('\u0060'.repeat(3))
 );
 const WATCH_MOVEMENTS = ['Quartz','Automatic','Hand-winding','Solar','Kinetic','Digital'];
@@ -1642,10 +1642,11 @@ function Profit({usd,cost}){
     {profit<0?'▼ −':'+'}{Math.abs(profit).toLocaleString('ja-JP')}円（{rate}）
   </span>;
 }
+const suggestedPrice=price=>price==null||price===''?'':(Math.ceil(price/5)*5-0.01).toFixed(2);
 function PriceButtons({rec,cond,choice,edited,cost,onChoose}){
-  const current=priceSide(cond),suggested=rec[current]?.recUsd;
+  const current=priceSide(cond),suggested=suggestedPrice(rec[current]?.recUsd);
   return <>
-    <div>{rec.survey}　{suggested==null?'手で入れる':'おすすめは $'+suggested}</div>
+    <div>{rec.survey}　{!suggested?'手で入れる':'おすすめは $'+suggested}</div>
     {cost==null&&<div>原価を入れると利益が出ます</div>}
     {['nm','exc5'].map(side=>{
       const r=rec[side];
@@ -1655,11 +1656,12 @@ function PriceButtons({rec,cond,choice,edited,cost,onChoose}){
         {r.recUsd==null?' 根拠なし':<div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:5,margin:'5px 0'}}>
           {Object.entries(priceTiers).map(([tier,label])=>{
             const active=choice?choice.side===side&&choice.tier===tier:!edited&&side===current&&tier==='strong';
-            const usd=r.tiers[tier];
+            const usd=suggestedPrice(r.tiers[tier]);
             return <button key={tier} aria-pressed={active} className="btn"
               style={{display:'block',whiteSpace:'normal',height:'auto',padding:'7px 2px',fontSize:15,outline:active?'2px solid #3d42b0':'none'}}
               onClick={()=>onChoose({side,tier},usd)}>
               <b>{label}<br/><strong>${usd}</strong></b>
+              <div><small>元 ${r.tiers[tier]}</small></div>
               {cost!=null&&<div><Profit usd={usd} cost={cost}/></div>}
               <small>{r.tierFlags[tier].join('・')}</small>
             </button>;
@@ -1746,7 +1748,7 @@ function cardValues({brand_id,line_name,model,kind,survey},selected,condition,pi
   if(!side&&mode!=='manual') messages.push('状態を選ぶと値段が入ります');
   if(conflict&&mode!=='new') messages.push('入札のときは '+bid+' です。'+(mode==='existing'?'状態を確かめて押してください':''));
   return {messages,values:{
-    priceRec,listPriceUsd:String(price??''),priceEdited:false,priceChoice:null,
+    priceRec,listPriceUsd:suggestedPrice(price),priceEdited:false,priceChoice:null,
     galleryPick:{brand_id,kind_id:kind.id,no:kind.no,model,line_name,picked_at,brandSpec,...colors},
     galleryColor:selected,brand,model:line,wRefNumber:line_name==='バルボア'||(unknown&&galleryJapanese(model))?'':model,
     wSlotDial:colors.dialTitle?colors.dialTitle+' Dial':'',finalTitleConfirmed:false
@@ -2822,7 +2824,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     setSpecAi({});
     if(galleryPick?.caseSpec) setSpecAi({'Case Color':{
       value:galleryPick.caseSpec,
-      note:'ギャラリー No.'+galleryPick.no+' の色（売れた時計の写真から決めた色。出品する1本の写真で確かめてチェック）'
+      note:'ギャラリー No.'+galleryPick.no+' の色（売れた時計の写真から決めた色。出品する1本の写真で確かめてOK）'
     }});
     setSpecBuiltPickAt(galleryPick?.picked_at ?? null);
   };
@@ -2830,7 +2832,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const specPairs=parseSpecPairs(specPasteText);
   const specKeyCounts=countSpecKeys(specPairs);
   const photoFillRows=getPhotoFillRows(
-    parseSpecPairsWithLines(specPasteText),specPasteText.split(/\r?\n/),specChecked,specKeyCounts
+    parseSpecPairsWithLines(specPasteText),specPasteText.split(/\r?\n/),specKeyCounts
   );
   const usingBuy=!photos.length&&buyPhotos.length>0;
   const reviewDisabledReason=photoFillBusy?'AIの回答を待っています'
@@ -2845,6 +2847,10 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const getSpecAi=({key,value,kind})=>kind==='ok' && specKeyCounts.get(key)===1 &&
     Object.hasOwn(specAi,key) && specAi[key]?.value===value ? specAi[key] : null;
   const reviewRows=specPairs.filter(p=>getSpecAi(p)?.buy);
+  const aiIndices=specPairs.flatMap((p,i)=>getSpecAi(p)?[i]:[]);
+  function approveAllAi(){
+    setSpecChecked(prev=>({...prev,...Object.fromEntries(aiIndices.map(i=>[i,true]))}));
+  }
   function confirmBuyReview(){
     if(reviewDisabledReason) return;
     const next={...specAi};
@@ -2853,16 +2859,15 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       next[key]=rest;
     }
     setSpecAi(next);
+    approveAllAi();
     setPhotoFillMsg('');
   }
   const isSpecChecked=i=>specChecked[i]===true;
   const specTsv=specPairs.map((p,i)=>`${p.key}\t${p.kind==='look' || (getSpecAi(p) && !isSpecChecked(i)) ? '' : p.value}`).join('\n');
-  const remainingSpecs=specPairs.filter((_,i)=>!isSpecChecked(i));
-  const remainingLook=remainingSpecs.filter(p=>p.kind==='look').length;
-  const remainingAi=remainingSpecs.filter(getSpecAi).length;
-  const remainingChanges=remainingSpecs.filter(p=>p.kind==='change').length;
-  const remainingBlanks=remainingSpecs.filter(p=>p.kind==='blank').length;
-  const nextSpecIndex=specPairs.findIndex((_,i)=>!isSpecChecked(i));
+  const remainingLook=specPairs.filter(p=>p.kind==='look').length;
+  const pendingAi=aiIndices.filter(i=>!isSpecChecked(i));
+  const remainingAi=pendingAi.length;
+  const nextSpecIndex=pendingAi[0];
 
   const handlePhotoFill=async(review=false)=>{
     if(busyRef.current || (review?reviewDisabledReason:photoFillDisabledReason)) return;
@@ -2881,10 +2886,10 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       const draftId=currentDraftId;
       const decoration=wSlotDecoration.trim();
       const fields=(review?[...reviewRows,...photoFillRows]:photoFillRows).map(({key})=>key);
-      const content=(usingBuy?buyPhotos:photos).map((photo,i)=>({photo,number:i+1}))
+      const sentPhotos=(usingBuy?buyPhotos:photos).map((photo,i)=>({photo,number:i+1}))
         .filter(({photo})=>photo.cloudinaryUrl && !photo.error)
-        .slice(0,PHOTO_FILL_MAX_PHOTOS)
-        .flatMap(({photo,number})=>[
+        .slice(0,PHOTO_FILL_MAX_PHOTOS);
+      const content=sentPhotos.flatMap(({photo,number})=>[
           {type:'text',text:`Photo ${number}`},
           {type:'image',source:{type:'url',url:photo.cloudinaryUrl.replace(
             '/image/upload/','/image/upload/c_limit,w_1568,h_1568,f_jpg/'
@@ -2943,7 +2948,7 @@ Style: choose from the allowed values only. Never use words from the model name.
       const checkedAnswer=checkPhotoFillAnswer(answer,fields,decoration);
       const latestPairs=parseSpecPairsWithLines(latest.specPasteText);
       const latestRows=getPhotoFillRows(
-        latestPairs,latest.specPasteText.split(/\r?\n/),latest.specChecked,countSpecKeys(latestPairs)
+        latestPairs,latest.specPasteText.split(/\r?\n/),countSpecKeys(latestPairs)
       );
       const parts=latest.specPasteText.split(/(\r?\n)/);
       const nextAi={...latest.specAi},nextChecked={...latest.specChecked};
@@ -2964,7 +2969,7 @@ Style: choose from the allowed values only. Never use words from the model name.
       }));
       const filled=Object.keys(applied).length;
       const blankRows=usingBuy?[]:getPhotoFillBlankRows(
-        latestPairs,latest.specPasteText.split(/\r?\n/),latest.specChecked,countSpecKeys(latestPairs)
+        latestPairs,latest.specPasteText.split(/\r?\n/),countSpecKeys(latestPairs)
       ).filter(({key})=>!Object.hasOwn(applied,key));
       if(review) blankRows.push(...latestRows.filter(p=>p.kind==='ok'&&!Object.hasOwn(applied,p.key)));
       for(const {key,lineIndex} of blankRows){
@@ -2974,13 +2979,24 @@ Style: choose from the allowed values only. Never use words from the model name.
         specPasteVersion.current++;
         setSpecPasteText(parts.join(''));
       }
-      if(review) setSpecChecked(nextChecked);
+      const autoOk=filled>0 && !usingBuy && localStorage.getItem('spec_ai_auto')==='1' &&
+        sentPhotos.every(({photo})=>latest.photos.some(p=>p.cloudinaryUrl===photo.cloudinaryUrl)) &&
+        !latest.photos.some(p=>isBuyUrl(p.cloudinaryUrl)||isBuyUrl(p.url));
+      if(filled||review){
+        latestPairs.forEach(({key},i)=>{
+          if(!Object.hasOwn(applied,key)) return;
+          delete nextChecked[i];
+          if(autoOk) nextChecked[i]=true;
+        });
+        setSpecChecked(nextChecked);
+      }
       if(filled||review) setSpecAi({...nextAi,...applied});
       let message=`AIが ${filled}件埋めました`;
+      if(autoOk) message+='（自動でOKにしました）';
       if(usingBuy) message='仕入れ写真'+(content.filter(p=>p.type==='image').length)+'枚で、AIが'+filled+'件埋めました（残りはオレンジのまま。オークレボの写真が入ったら見直してください）';
       if(blankRows.length) message+=`（答えが出なかった・写真で決められない ${blankRows.length}件は空欄にしました）`;
       const requiredLook=PHOTO_FILL_KEEP_LOOK.filter(field=>latestPairs.some(
-        ({key,kind},i)=>key===field && kind==='look' && latest.specChecked[i]!==true
+        ({key,kind})=>key===field && kind==='look'
       ));
       if(requiredLook.length) message+=`／${requiredLook.join('・')} は必須なので入れてください`;
       if(data.usage) message+=`／トークン 入力 ${data.usage.input_tokens}・出力 ${data.usage.output_tokens}`;
@@ -3004,29 +3020,40 @@ Style: choose from the allowed values only. Never use words from the model name.
     scrollToNextSpec.current=true;
     setSpecChecked(prev=>({...prev,[i]:true}));
   };
+  const [copiedRow,setCopiedRow]=useState(null);
+  const copySequence=useRef(0);
+  useEffect(()=>setCopiedRow(null),[specPasteText,currentDraftId]);
+  useEffect(()=>{
+    if(!copiedRow) return;
+    const timer=setTimeout(()=>setCopiedRow(null),2000);
+    return ()=>clearTimeout(timer);
+  },[copiedRow]);
   const handleSpecRowClick=async (p,i)=>{
+    if(p.kind==='blank'||p.kind==='look') return;
+    const sequence=++copySequence.current;
     const version=specPasteVersion.current;
     try {
-      if(p.kind!=='blank' && p.kind!=='look'){
-        if(navigator.clipboard?.writeText){
-          await copyText(p.value);
-        } else {
-          const textarea=document.createElement('textarea');
-          textarea.value=p.value;
-          textarea.style.cssText='position:fixed;opacity:0';
-          document.body.appendChild(textarea);
-          try {
-            textarea.select();
-            if(!document.execCommand('copy')) return;
-          } finally {
-            textarea.remove();
-          }
+      if(navigator.clipboard?.writeText){
+        await copyText(p.value);
+      } else {
+        const textarea=document.createElement('textarea');
+        textarea.value=p.value;
+        textarea.style.cssText='position:fixed;opacity:0';
+        document.body.appendChild(textarea);
+        try {
+          textarea.select();
+          if(!document.execCommand('copy')) return;
+        } finally {
+          textarea.remove();
         }
       }
     } catch {
       return;
     }
-    if(version===specPasteVersion.current && !isSpecChecked(i)) markSpecChecked(i);
+    if(version!==specPasteVersion.current) return;
+    const ai=getSpecAi(p);
+    if(ai && !isSpecChecked(i)) markSpecChecked(i);
+    if(sequence===copySequence.current) setCopiedRow(ai?null:{i,version});
   };
   const handleSpecCopy=(kind,text)=>{
     copyText(text).then(()=>{
@@ -3146,6 +3173,8 @@ Style: choose from the allowed values only. Never use words from the model name.
       missing.push(entry);
     }
     const next=missing[0];
+    const {at,...previous}=draftReady||{};
+    const readyChanged=draftReady&&!draftCreatedAt&&JSON.stringify(previous)!==JSON.stringify(buildReadySnapshot());
     return <section className="overview">
       <div className="identity">
         {photos[0]&&<img src={photos[0].url} alt=""/>}
@@ -3165,6 +3194,8 @@ Style: choose from the allowed values only. Never use words from the model name.
       <div className="chips">
         {missing.map(r=><button key={r.key} onClick={()=>jump(r)}>{r.label}</button>)}
         {draftReady&&!draftCreatedAt&&<b>準備完了に入っています</b>}
+        {readyChanged&&<span>直した分は、まだ準備完了に入っていません</span>}
+        {!!remainingAi&&!reviewRows.length&&<span>AIの行 {remainingAi}件がまだです（空で入ります）</span>}
         {beltMissing&&<span>ベルトの長さがまだです</span>}
         {!listPriceUsd&&<span>出品価格がまだです</span>}
       </div>
@@ -3315,10 +3346,10 @@ Style: choose from the allowed values only. Never use words from the model name.
     const time = now.toLocaleTimeString('ja-JP', {hour:'2-digit', minute:'2-digit', hour12:false});
     const lookCount = specPairs.filter(p=>p.kind==='look').length;
     const emptyRows = [];
-    if (remainingAi) emptyRows.push('チェックしていないAIの行 ' + remainingAi + '件');
+    if (remainingAi) emptyRows.push('OKにしていないAIの行 ' + remainingAi + '件');
     if (lookCount) emptyRows.push('オレンジの行 ' + lookCount + '件');
     const warning = emptyRows.length
-      ? '／' + emptyRows.join('・') + 'は空として送ります（オレンジの行はチェックしても空。eBay の下書きにその項目の値があれば消えます）'
+      ? '／' + emptyRows.join('・') + 'は空として送ります（eBay の下書きにその項目の値があれば消えます）'
       : '';
 
     setEbaySent(sent);
@@ -3329,9 +3360,9 @@ Style: choose from the allowed values only. Never use words from the model name.
   const itemSpecificsChatPanel = isWatch && (
     <div className="sec" style={{marginTop:10}}>
 <div id="specTop" tabIndex={-1}>{messages(6)}</div>
-      {reviewRows.length>0&&<div style={{marginBottom:8}}>
+      {reviewRows.length>0&&<div style={{marginBottom:8,display:'flex',flexWrap:'wrap',gap:8}}>
         <button className="btn bblu bsm" disabled={!!reviewDisabledReason} onClick={()=>handlePhotoFill(true)}>写真でもう一度埋める</button>
-        <button className="btn bsec bsm" disabled={!!reviewDisabledReason} onClick={confirmBuyReview}>目で見直した</button>
+        <button className="btn bsec bsm" disabled={!!reviewDisabledReason} onClick={confirmBuyReview}>目で見直した（AIの行 {aiIndices.length}件を全部OK）</button>
         {reviewDisabledReason&&<div className="note">{reviewDisabledReason}</div>}
       </div>}
       <button type="button" className="btn bblu bsm" style={{marginLeft:6}} ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
@@ -3340,16 +3371,24 @@ Style: choose from the allowed values only. Never use words from the model name.
       <button type="button" className="btn bblu bsm" style={{marginLeft:6}} onClick={()=>handlePhotoFill()} disabled={!!photoFillDisabledReason}>
         写真から埋める
       </button>
+      {remainingAi>0&&<>
+        <button type="button" className="btn bblu bsm" style={{marginLeft:6}} disabled={photoFillBusy||reviewRows.length>0} onClick={approveAllAi}>
+          AIの行をまとめてOK（{remainingAi}件）
+        </button>
+        {reviewRows.length>0&&<div className="note">仕入れ写真の見直しが先です</div>}
+      </>}
       {photoFillDisabledReason&&<div className="note">{photoFillDisabledReason}</div>}
-      <div className="note">AIの行は写真と見比べてからチェック。TSVは、チェックしたAIの行だけ値が出る</div>
+      <div className="note">青い「AI」の行は、写真と見比べて合っていたらOKにする（OKにした行だけ値が eBay に入る）</div>
       {photoFillMsg&&<div className="note" role="status" style={photoFillErr?{color:'var(--danger, #ff6b6b)'}:undefined}>{photoFillMsg}</div>}
       {specOverwritePending&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>もう一度押すと、今の内容を上書きします</div>}
-      <div className="note">タイトルの入力を変えたら押し直す（済みは消える）</div>
+      <div className="note">タイトルの入力を変えたら押し直す（OKは消える）</div>
       <div className="note" style={{marginTop:6}}>{specPairs.length}項目を認識しました</div>
       {specPairs.length>0&&(
         <>
           <div className="note" style={{marginTop:4}}>
-            {remainingSpecs.length ? `残り ${remainingSpecs.length}件（うち 見て入れる ${remainingLook}件・AI ${remainingAi}件・直す ${remainingChanges}件・空欄にする ${remainingBlanks}件）／全 ${specPairs.length}件` : '全部済み'}
+            {remainingAi||remainingLook||reviewRows.length
+              ? `残り　AIの確かめ ${remainingAi}件・オレンジ ${remainingLook}件${reviewRows.length?'・仕入れ写真の見直し '+reviewRows.length+'件':''}／全 ${specPairs.length}件`
+              : '全部済み'}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
             <button type="button" className="btn bblu bsm" aria-expanded={specExpanded} onClick={()=>setSpecExpanded(prev=>!prev)}>
@@ -3359,20 +3398,20 @@ Style: choose from the allowed values only. Never use words from the model name.
           {specExpanded&&(
             <div style={{marginTop:6,border:'1px solid var(--line)',borderRadius:6}}>
               {specPairs.map((p,i)=>{
-                const checked=isSpecChecked(i);
                 const ai=getSpecAi(p);
+                const checked=!!ai&&isSpecChecked(i);
                 const next=i===nextSpecIndex;
                 const translation=Object.hasOwn(WATCH_ITEM_SPEC_JP,p.key) ? WATCH_ITEM_SPEC_JP[p.key] : '';
                 return (
                   <div className={checked?'checked':''} key={i} ref={next?nextSpecRef:null} onClick={()=>handleSpecRowClick(p,i)}
                     style={{display:'grid',gridTemplateColumns:'24px minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',padding:'6px 8px',
                       borderBottom:i<specPairs.length-1?'1px solid var(--line)':'none',borderLeft:`4px solid ${next?'var(--acc)':'transparent'}`,cursor:'pointer'}}>
-                    <input type="checkbox" aria-label={`${p.key}（${i+1}行目）`} checked={checked}
+                    {ai?<input type="checkbox" aria-label={`${p.key}（${i+1}行目）`} checked={checked}
                       onClick={e=>e.stopPropagation()}
                       onChange={e=>{
                         if(e.target.checked) markSpecChecked(i);
                         else setSpecChecked(prev=>({...prev,[i]:false}));
-                      }} />
+                      }} />:<span/>}
                     <button type="button"
                       style={{gridColumn:'span 2',display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',
                         padding:0,border:0,background:'transparent',textAlign:'left',cursor:'pointer',overflowWrap:'anywhere',fontSize:15,
@@ -3384,6 +3423,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                       </span>
                       <span style={p.kind==='look'?{color:'#983909'}:undefined}>
                         {p.kind==='blank'?<>空欄にする{p.value&&<small style={{marginLeft:6,fontSize:14}}>{p.value}</small>}</>:p.value}
+                        {copiedRow?.i===i&&copiedRow.version===specPasteVersion.current&&<small style={{display:"block"}}>コピーしました</small>}
                         {ai&&<span style={{marginLeft:6,padding:'1px 4px',borderRadius:3,background:'var(--blu, #4a90e2)',color:'#fff',fontSize:14}}>AI{ai.buy&&'・仕入れ写真'}</span>}
                         {typeof ai?.note==='string' && ai.note&&<span style={{display:'block',fontSize:14,color:'var(--muted, #888)'}}>{ai.note}</span>}
                       </span>
@@ -3751,7 +3791,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                   if(isWatch&&(ebayTitle||titleCandidates.length||finalTitleInput)) alert('状態を変えたので、タイトルを組み立て直してください');
                 }
                 if(isWatch&&priceRec&&!priceChoice&&!priceEdited&&(!listPriceUsd||priceSide(c)!==priceSide(cond))){
-                  setListPriceUsd(String(priceRec[priceSide(c)]?.recUsd??''));
+                  setListPriceUsd(suggestedPrice(priceRec[priceSide(c)]?.recUsd));
                 }
               }}>{c}</div>)}
             </div>
@@ -3803,7 +3843,7 @@ Style: choose from the allowed values only. Never use words from the model name.
               </div>
             )}
             {isWatch&&(buyPhotos.length>0||missingCount>0)&&<div style={{marginTop:14}}>
-              <div className="sttl">仕入れ写真（eBay には載せない）</div>
+              <div className="sttl" style={{textTransform:"none"}}>仕入れ写真（eBay には載せない）</div>
               {buyJob?.running?'取り込み中 '+(sources.length-missingCount)+'／'+sources.length+'枚':
                 missingCount>0&&currentDraftId!=null&&<>
                   {buyJob?.failed?buyJob.failed+'枚 取り込めませんでした':'まだ取り込んでいない写真が'+missingCount+'枚'}
@@ -3940,11 +3980,12 @@ Style: choose from the allowed values only. Never use words from the model name.
         <div className="draft-overlay">
           <div className="draft-modal">
             <div className="draft-head">
-              <div style={{fontWeight:700,flex:1}}>Anthropic APIキー設定</div>
+              <div style={{fontWeight:700,flex:1}}>設定</div>
               <button className="btn bsec bsm" onClick={()=>setApiKeyModalOpen(false)}>閉じる</button>
             </div>
             <div className="draft-list">
-              <input
+              <label htmlFor="apiKey">Anthropic APIキー</label>
+              <input id="apiKey"
                 type="password"
                 value={apiKeyInput}
                 onChange={e=>setApiKeyInput(e.target.value)}
@@ -3952,6 +3993,12 @@ Style: choose from the allowed values only. Never use words from the model name.
                 autoFocus
                 style={{width:'100%',background:'var(--bg)',border:'1px solid var(--bdr)',borderRadius:6,color:'var(--txt)',fontFamily:'var(--ui)',fontSize:13,padding:'6px 10px',outline:'none'}}
               />
+              <label style={{display:'block',marginTop:14}}>
+                <input type="checkbox" defaultChecked={localStorage.getItem('spec_ai_auto')==='1'}
+                  onChange={e=>e.target.checked?localStorage.setItem('spec_ai_auto','1'):localStorage.removeItem('spec_ai_auto')}/>
+                オークレボの写真で AI が埋めた行は、確かめなしでOKにする
+              </label>
+              <small>はじめは切。5本続けて間違いがなかったら入れる</small>
             </div>
             <div className="draft-foot">
               <button
