@@ -261,6 +261,19 @@
     .number,.complete{display:grid;place-items:center;border-radius:50%;height:32px}
     .number{background:var(--txt);color:white}
     .step-body{padding:16px}
+    .spec-name{overflow-wrap:anywhere;font-size:15px}
+    .spec-name small,.spec-value small{display:block;font-size:14px;color:var(--mut)}
+    .spec-value{min-width:0}
+    .app .spec-value input,.app .spec-value select{width:100%;min-height:40px;margin:0}
+    .spec-value input,.spec-value select{scroll-margin-bottom:90px}
+    .app #specUpdate:not(:disabled){background:#c2410c;border-color:#c2410c;color:white;padding-inline:24px}
+    .app .spec-value.look input{border-color:#c2410c}
+    .app .spec-value.change input{border-color:var(--red)}
+    .app .spec-value.edited input,.app .spec-value.edited select{border:2px solid #c2410c;background:#fff7ed}
+    .app .spec-value .spec-edited{color:#983909;font-weight:700}
+    .app .spec-value .spec-ok{color:var(--grn);font-weight:700}
+    .spec-update{position:sticky;bottom:-16px;z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:10px;background:white;border-top:2px solid var(--acc);border-radius:0 0 6px 6px}
+    .spec-update span{flex:1;min-width:150px;font-weight:700}
     .offer-floor{font-size:24px;color:#c2410c;padding:0 2px}
     .step-close{display:block;width:calc(100% + 32px);margin:20px -16px -16px;min-height:52px;border:none;border-top:2px solid var(--acc);border-radius:0;background:var(--acc-lo);color:var(--acc);text-align:center}
     .step-body>.sec{padding:12px 0;border:none;margin:0}
@@ -279,6 +292,7 @@
       .workspace{display:block;overflow:auto}
       .app .fcontent,.app .rcontent,.app .rpanel{overflow:visible;flex:none}
       .fcontent,.rcontent{padding:8px}
+      .app .spec-update{bottom:0}
       .overview{grid-template-columns:1fr auto;gap:4px;padding:6px 10px}
       .identity{display:none}
       .figures,.chips{grid-column:1/-1;justify-content:space-between}
@@ -388,6 +402,48 @@ const countSpecKeys = pairs => {
   return counts;
 };
 
+// 左の入力から作った一覧（before → after）で変わった項目だけを、今の一覧に入れる。
+// 今の値が before と同じ（または、まだ決まっていない）行だけ。人が右で直した値は変えない。
+function syncSpecText(text,before,after){
+  if(text.includes('\u0060'.repeat(3))) return text;
+  const old=new Map(parseSpecPairs(before).map(p=>[p.key,p.value]));
+  const now=parseSpecPairs(after),values=new Map(now.map(p=>[p.key,p.value]));
+  const lines=text.split(/\r?\n/);
+  for(const key of new Set([...now.map(p=>p.key),...old.keys()])){
+    if(old.get(key)===values.get(key)) continue;
+    const pairs=parseSpecPairsWithLines(lines.join('\n')),rows=pairs.filter(p=>p.key===key);
+    if(rows.length>1) continue;
+    if(rows.length){
+      const [row]=rows,undecided=!old.has(key)||old.get(key)===WATCH_SPEC_LOOK_VALUE;
+      if(row.value!==old.get(key)&&!(undecided&&row.kind!=='ok'&&row.kind!=='change')) continue;
+      if(values.has(key)) lines[row.lineIndex]=key+': '+values.get(key);
+      else lines.splice(row.lineIndex,1);
+    }else if(values.has(key)){
+      const order=now.slice(0,now.findIndex(p=>p.key===key)).map(p=>p.key).reverse();
+      const above=order.map(k=>pairs.find(p=>p.key===k)).find(Boolean);
+      lines.splice(above?above.lineIndex+1:lines.length,0,key+': '+values.get(key));
+    }
+  }
+  return lines.join('\n');
+}
+const SPEC_YES_NO=['Customized','With Original Box/Packaging','With Papers','Vintage','With Manual/Booklet','Seller Warranty','With Service Records','Handmade'];
+const specOptions=key=>SPEC_YES_NO.includes(key)?['Yes','No']:key==='Department'?['Men','Women','Unisex Adults']:null;
+const specInputValue=p=>p.kind==='look'||p.kind==='blank'?'':p.value;
+function SpecInput({pair,index,value,onChange,onEnter,disabled}){
+  const name=WATCH_ITEM_SPEC_JP[pair.key]||pair.key,options=specOptions(pair.key);
+  const shared={'aria-label':name+' の値',value,disabled,onClick:e=>e.stopPropagation(),onChange:e=>onChange(e.target.value)};
+  if(options) return <select {...shared}>
+    <option value="">（空）</option>
+    {[...new Set([...options,...(value?[value]:[])])].map(o=><option key={o}>{o}</option>)}
+  </select>;
+  const candidates=Object.hasOwn(PHOTO_FILL_ALLOWED,pair.key)?PHOTO_FILL_ALLOWED[pair.key]:null,list='spec-list-'+index;
+  return <>
+    <input {...shared} type="text" autoComplete="off" list={candidates?list:undefined}
+      placeholder={pair.kind==='look'?['Brand','Department'].includes(pair.key)?'入れてください（必須）':'空でもOK（分かれば入れる）':'空'}
+      onKeyDown={e=>{ if(e.key==='Enter'&&!e.nativeEvent.isComposing) onEnter(); }}/>
+    {candidates&&<datalist id={list}>{candidates.map(c=><option key={c} value={c}/>)}</datalist>}
+  </>;
+}
 const getPhotoFillRows = (pairs,lines,keyCounts) => pairs.filter(({key,kind,lineIndex})=>
   kind==='look' && Object.hasOwn(PHOTO_FILL_ALLOWED,key) &&
   keyCounts.get(key)===1 && !lines[lineIndex].includes('\u0060'.repeat(3))
@@ -549,6 +605,7 @@ function parseEbayDraftUrl(text) {
 const PHOTO_FILL_MODEL = 'claude-sonnet-5-5';
 const PHOTO_FILL_MAX_PHOTOS = 20;
 const PHOTO_FILL_ALLOWED = {
+  'Case Material': ['Stainless Steel','Gold Plated','Titanium','Ceramic'],
   'Dial Color': ['Beige','Black','Blue','Bronze','Brown','Champagne','Clear','Cream','Gold','Gray','Green','Ivory','Multicolor','Orange','Pink','Purple','Red','Rose','Salmon','Silver','Taupe','White','Yellow'],
   'Band Color': ['Beige','Black','Blue','Brown','Clear','Gold','Gray','Green','Multicolor','Orange','Pink','Purple','Red','Silver','White','Yellow'],
   'Bezel Color': ['Beige','Black','Blue','Bronze','Brown','Champagne','Clear','Cream','Gold','Gray','Green','Ivory','Multicolor','Orange','Pink','Purple','Red','Rose','Salmon','Silver','White','Yellow'],
@@ -1907,6 +1964,7 @@ const reasonTargets={
   specs:{label:'eBayの項目',step:6,target:'specTop'},
   rebuildSpec:{label:'eBayの項目の作り直し',step:6,target:'specTop'},
   buyReview:{label:'AIの行の確かめ',step:6,target:'specTop'},
+  specEdit:{label:'直した項目の更新',step:6,target:'specUpdate'},
   duplicate:{label:'項目の重複',step:6,target:'patchSpecs'},
   number:{label:'管理番号',step:1,target:'number'},
 };
@@ -2057,6 +2115,8 @@ function App() {
   const [apiKeyInput,setApiKeyInput]=useState(localStorage.getItem(API_KEY_STORAGE_KEY) || '');
   const [specPasteText,setSpecPasteText]=useState('');
   const [specChecked,setSpecChecked]=useState({});
+  // 入力欄で直して、まだ「更新する」を押していない値（保存しない）。
+  const [specEdits,setSpecEdits]=useState({});
   const [specAi,setSpecAi]=useState({});
   const [ebayDraftUrl,setEbayDraftUrl]=useState('');
   const [ebaySendMsg,setEbaySendMsg]=useState('');
@@ -2258,6 +2318,8 @@ function App() {
   };
 
   const handleSave=()=>{
+    if(photoFillBusy) return alert('AIの回答を待っています。終わってから保存してください');
+    if(isWatch&&editedSpecs.length) return alert('eBayの項目に、まだ更新していない直しが '+editedSpecs.length+'件あります。先に「更新する」を押してください');
     const id=currentDraftId ?? Date.now();
     const draft=collectDraftState(id);
     const drafts=readDrafts();
@@ -2930,6 +2992,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     scrollToNextSpec.current=false;
     setSpecPasteText(buildWatchSpecText());
     setSpecChecked({});
+    setSpecEdits({});
     setSpecAi({});
     if(galleryPick?.caseSpec) setSpecAi({'Case Color':{
       value:galleryPick.caseSpec,
@@ -2947,12 +3010,6 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const reviewDisabledReason=photoFillBusy?'AIの回答を待っています'
     : photosReading>0||photos.some(p=>p.uploading)?'写真の読み込み・アップロードが終わるまで待ってください'
     : !photos.some(p=>p.cloudinaryUrl&&!p.error)?'写真がありません（左の「2 写真」に入れる）':'';
-  const photoFillDisabledReason=photoFillBusy ? 'AIの回答を待っています'
-    : usingBuy&&buyJob?.running ? '仕入れ写真の取り込みが終わるまで待ってください'
-    : !photoFillRows.length ? '埋められるオレンジの行がありません'
-    : photosReading>0 || photos.some(photo=>photo.uploading) ? '写真の読み込み・アップロードが終わるまで待ってください'
-    : !usingBuy&&!photos.some(photo=>photo.cloudinaryUrl && !photo.error) ? '写真がありません（左の「2 写真」に入れる）'
-    : '';
   const getSpecAi=({key,value,kind})=>kind==='ok' && specKeyCounts.get(key)===1 &&
     Object.hasOwn(specAi,key) && specAi[key]?.value===value ? specAi[key] : null;
   const reviewRows=specPairs.filter((p,i)=>getSpecAi(p)?.buy && specChecked[i]!==true);
@@ -2968,11 +3025,37 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     specPasteVersion.current++;
     setSpecOverwritePending(false);
     setSpecPasteText(text);
+    setSpecEdits(old=>Object.fromEntries(Object.entries(old).filter(([key])=>counts.get(key)===1)));
     setSpecChecked(Object.fromEntries(next.flatMap((p,i)=>
       p.kind==='ok'&&counts.get(p.key)===1&&kept.has(p.key+'\t'+p.value)?[[i,true]]:[])));
   }
+  // 同じ名前の行が2つあるときは、入力欄では直さない（下の文字の欄で直す）。
+  const fencedSpecs=new Set(parseSpecPairsWithLines(specPasteText).filter(p=>specPasteText.split(/\r?\n/)[p.lineIndex].includes('`'.repeat(3))).map(p=>p.key));
+  const canEditSpec=p=>specKeyCounts.get(p.key)===1&&!fencedSpecs.has(p.key);
+  const editedSpecs=specPairs.filter(p=>canEditSpec(p)&&Object.hasOwn(specEdits,p.key)&&specEdits[p.key].trim()!==specInputValue(p));
+  function updateSpecs(){
+    if(!editedSpecs.length||photoFillBusy) return;
+    const required=editedSpecs.filter(p=>['Brand','Department','Type'].includes(p.key)&&!specEdits[p.key].trim());
+    if(required.length) return alert(required.map(p=>WATCH_ITEM_SPEC_JP[p.key]).join('・')+' は必須なので、空にできません');
+    const parts=specPasteText.split(/(\r?\n)/),keys=new Set(editedSpecs.map(p=>p.key));
+    for(const {key,lineIndex} of parseSpecPairsWithLines(specPasteText)){
+      if(!keys.has(key)) continue;
+      const typed=specEdits[key].replace(/`{3,}/g,'').trim(),value=/^n\/?a\.?$/i.test(typed)?'':typed;
+      parts[lineIndex*2]=key+': '+(key==='Case Size'&&/^\d+(\.\d+)?$/.test(value)?value+' mm':value);
+    }
+    editSpecText(parts.join(''));
+    setSpecEdits({});
+    showSaveToast(editedSpecs.length+'件を更新しました');
+  }
   const specTsv=specPairs.map((p,i)=>`${p.key}\t${p.kind==='look' || (getSpecAi(p) && !isSpecChecked(i)) ? '' : p.value}`).join('\n');
-  const remainingLook=specPairs.filter(p=>p.kind==='look').length;
+  const photoFillDisabledReason=photoFillBusy ? 'AIの回答を待っています'
+    : usingBuy&&buyJob?.running ? '仕入れ写真の取り込みが終わるまで待ってください'
+    : editedSpecs.length ? '先に「更新する」を押してください'
+    : !photoFillRows.length ? '埋められるオレンジの行がありません'
+    : photosReading>0 || photos.some(photo=>photo.uploading) ? '写真の読み込み・アップロードが終わるまで待ってください'
+    : !usingBuy&&!photos.some(photo=>photo.cloudinaryUrl && !photo.error) ? '写真がありません（左の「2 写真」に入れる）'
+    : '';
+  const remainingLook=specPairs.filter(p=>p.kind==='look'&&!PHOTO_FILL_KEEP_LOOK.includes(p.key)).length;
   const pendingAi=aiIndices.filter(i=>!isSpecChecked(i));
   const remainingAi=pendingAi.length;
   const nextSpecIndex=pendingAi[0];
@@ -3027,6 +3110,7 @@ For each requested field, choose only from that field's allowed values, spelled 
 If you are not sure, if it cannot be seen, or if no allowed value fits, return an empty string "" for that field.
 Band Material: answer only if the band is clearly leather, rubber, silicone, nylon, fabric or canvas. If the band is metal or you cannot tell, return "".
 Indices: use "Diamond Markers" or "Gemstone Markers" only when the hour markers themselves are clearly stones and the user input says so (see below). Stones on the bezel do not count.
+Case Material: answer only from engraved or printed text you can actually read in the photos. "STAINLESS STEEL" or "ALL STAINLESS STEEL" on a silver-colored case means Stainless Steel. If the text describes only the back (for example "STAINLESS STEEL BACK"), or the case is gold-colored and no text says how the case is made, return "". "GOLD PLATED" means Gold Plated. Never answer from the look of the metal.
 Style: choose from the allowed values only. Never use words from the model name.
 "note": a very short reason in Japanese with the photo number shown before each photo, for example "1枚目：黒い文字盤". At most 30 characters. Return ONLY one JSON object, no markdown, in this form: {"<field>": {"value": "<value or empty>", "note": "<Japanese reason or empty>"}, ...}`,
           messages:[{role:'user',content}],
@@ -3160,9 +3244,7 @@ Style: choose from the allowed values only. Never use words from the model name.
       return;
     }
     if(version!==specPasteVersion.current) return;
-    const ai=getSpecAi(p);
-    if(ai && !isSpecChecked(i)) markSpecChecked(i);
-    if(sequence===copySequence.current) setCopiedRow(ai?null:{i,version});
+    if(sequence===copySequence.current) setCopiedRow({i,version});
   };
   const handleSpecCopy=(kind,text)=>{
     copyText(text).then(()=>{
@@ -3182,7 +3264,7 @@ Style: choose from the allowed values only. Never use words from the model name.
   if(isWatch){
     if(reviewRows.length) addReason('buyReview','仕入れ写真で埋めた行のうち '+reviewRows.length+'件が、まだOKになっていません。写真と見比べて、合っていたら「AIの行をまとめてOK」を押してください（自信がなければ、オークレボの写真を入れてから「写真でもう一度埋める」）');
     if(photos.some(p=>isBuyUrl(p.cloudinaryUrl)||isBuyUrl(p.url))) addReason('buyUrl','仕入れ写真が出品用に入っています。外してください');
-    if(galleryPick && specBuiltPickAt!==galleryPick.picked_at) addReason("rebuildSpec",'ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
+    if(specPairs.length&&specBuiltPickAt!==(galleryPick?.picked_at??null)) addReason("rebuildSpec",'ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
     if(galleryPick && titlePickAt!==galleryPick.picked_at) addReason("rebuildTitle",'ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
     if(!wMovement) addReason('movement','ムーブメントを選んでください');
     if(!wGender) addReason('gender','性別を選んでください');
@@ -3195,6 +3277,7 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(!normalizeRevoId(revoId)) addReason("number",'管理番号を入力してください');
     if(!CONDITIONS.includes(cond)) addReason("condition",'状態を選んでください');
     if(!specPairs.length) addReason("specs",'Item Specifics を入力してください');
+    if(editedSpecs.length) addReason('specEdit','直した '+editedSpecs.length+'件が、まだ入っていません。「更新する」を押してください');
     for(const [key,count] of specKeyCounts) if(count>1) addReason("duplicate",'項目名が重複しています：'+key);
     if(listPriceUsd && !/^\d+(\.\d{1,2})?$/.test(listPriceUsd)) addReason("price",'出品価格は半角数字で小数第2位まで入力してください');
   }
@@ -3209,6 +3292,24 @@ Style: choose from the allowed values only. Never use words from the model name.
     setStep(1);
     setRtab('spec');
   }
+  useEffect(()=>setSpecEdits({}),[view]);
+  // 左の入力（ベルトの長さ・箱・性別など）を変えたら、右の同じ項目にも入れる。下書きを開いた・No. を選んだときは変えない。
+  const leftSpecs=isWatch?buildWatchSpecText():'';
+  const leftKey=view+'|'+(galleryPick?.picked_at??'');
+  const syncedLeft=useRef(null),leftLeft=useRef(false);
+  const [leftTick,setLeftTick]=useState(0);
+  useEffect(()=>{
+    if(!isWatch||photoFillBusy) return;
+    // 打っている途中は入れない。入力欄から離れたときに1回だけ入れる。
+    const typing=document.activeElement?.matches('.fcontent input:not([type=checkbox]),.fcontent textarea');
+    if(typing&&!leftLeft.current) return;
+    leftLeft.current=false;
+    const before=syncedLeft.current;
+    syncedLeft.current={key:leftKey,text:leftSpecs};
+    if(!before||before.key!==leftKey||before.text===leftSpecs||!specPairs.length) return;
+    const next=syncSpecText(specPasteText,before.text,leftSpecs);
+    if(next!==specPasteText) editSpecText(next);
+  },[isWatch,photoFillBusy,leftKey,leftSpecs,leftTick]);
   const hasReason=key=>readyReasons.some(r=>r.key===key);
   const auto={
     brand:isWatch&&!(galleryPick&&brand.trim()&&(model.trim()||wRefNumber.trim())),
@@ -3250,6 +3351,7 @@ Style: choose from the allowed values only. Never use words from the model name.
   function jump(reason){
     if(reason.step===6) setRtab('spec');
     else setStep(reason.step);
+    if(reason.key==='specEdit') setSpecExpanded(true);
     if(reason.key==='duplicate') setFolds(f=>({...f,edit:true}));
     if(reason.target==='brandInput') setFolds(f=>({...f,brand:true}));
     setDestination({...reason});
@@ -3433,6 +3535,7 @@ Style: choose from the allowed values only. Never use words from the model name.
   const ebaySendDisabledReason = !parsedEbayDraft ? '下書きのアドレスを貼ってください'
     : !confirmedEbayTitle ? 'タイトルを確定してください'
     : !specPairs.length ? 'Item Specifics の一覧がありません'
+    : editedSpecs.length ? '先に「更新する」を押してください'
     : hasReason('duplicate') ? '項目名が重複しています'
     : hasReason('rebuildSpec') ? '『アプリの入力から作る』を押してください'
     : photoFillBusy ? 'AIの回答を待っています'
@@ -3485,7 +3588,7 @@ Style: choose from the allowed values only. Never use words from the model name.
     <div className="sec" style={{marginTop:10}}>
 <div id="specTop" tabIndex={-1}>{messages(6)}</div>
       {reviewRows.length>0&&photos.length>0&&<div style={{marginBottom:8,display:'flex',flexWrap:'wrap',gap:8}}>
-        <button className="btn bblu bsm" disabled={!!reviewDisabledReason} onClick={()=>handlePhotoFill(true)}>写真でもう一度埋める</button>
+        <button className="btn bblu bsm" disabled={!!reviewDisabledReason||editedSpecs.length>0} onClick={()=>handlePhotoFill(true)}>写真でもう一度埋める</button>
         {reviewDisabledReason&&<div className="note">{reviewDisabledReason}</div>}
       </div>}
       <button type="button" className="btn bblu bsm" style={{marginLeft:6}} ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
@@ -3503,13 +3606,13 @@ Style: choose from the allowed values only. Never use words from the model name.
       <div className="note">青い「AI」の行は、写真と見比べて合っていたらOKにする（OKにした行だけ値が eBay に入る）</div>
       {photoFillMsg&&<div className="note" role="status" style={photoFillErr?{color:'var(--danger, #ff6b6b)'}:undefined}>{photoFillMsg}</div>}
       {specOverwritePending&&<div className="note" role="status" style={{color:'var(--danger, #ff6b6b)'}}>もう一度押すと、今の内容を上書きします</div>}
-      <div className="note">タイトルの入力を変えたら押し直す（OKは消える）</div>
+      <div className="note">左の入力（ベルトの長さ・箱・性別など）を変えると、ここにも自動で入る。右で直した項目はそのまま{specPasteText.includes('`'.repeat(3))&&'（ChatGPT の答えを貼った一覧には、自動では入りません）'}</div>
       <div className="note" style={{marginTop:6}}>{specPairs.length}項目を認識しました</div>
       {specPairs.length>0&&(
         <>
           <div className="note" style={{marginTop:4}}>
             {remainingAi||remainingLook
-              ? `残り　AIの確かめ ${remainingAi}件・オレンジ ${remainingLook}件／全 ${specPairs.length}件`
+              ? `残り　AIの確かめ ${remainingAi}件・空でもOKの項目 ${remainingLook}件／全 ${specPairs.length}件`
               : '全部済み'}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
@@ -3523,36 +3626,38 @@ Style: choose from the allowed values only. Never use words from the model name.
                 const ai=getSpecAi(p);
                 const checked=!!ai&&isSpecChecked(i);
                 const next=i===nextSpecIndex;
+                const edited=editedSpecs.includes(p);
                 const translation=Object.hasOwn(WATCH_ITEM_SPEC_JP,p.key) ? WATCH_ITEM_SPEC_JP[p.key] : '';
                 return (
-                  <div className={checked?'checked':''} key={i} ref={next?nextSpecRef:null} onClick={()=>handleSpecRowClick(p,i)}
+                  <div className={checked?'checked':''} key={i} ref={next?nextSpecRef:null}
                     style={{display:'grid',gridTemplateColumns:'24px minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',padding:'6px 8px',
-                      borderBottom:i<specPairs.length-1?'1px solid var(--line)':'none',borderLeft:`4px solid ${next?'var(--acc)':'transparent'}`,cursor:'pointer'}}>
+                      borderBottom:i<specPairs.length-1?'1px solid var(--line)':'none',borderLeft:`4px solid ${next?'var(--acc)':'transparent'}`}}>
                     {ai?<input type="checkbox" aria-label={`${p.key}（${i+1}行目）`} checked={checked}
                       onClick={e=>e.stopPropagation()}
                       onChange={e=>{
                         if(e.target.checked) markSpecChecked(i);
                         else setSpecChecked(prev=>({...prev,[i]:false}));
                       }} />:<span/>}
-                    <button type="button"
-                      style={{gridColumn:'span 2',display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.4fr)',gap:6,alignItems:'center',
-                        padding:0,border:0,background:'transparent',textAlign:'left',cursor:'pointer',overflowWrap:'anywhere',fontSize:15,
-                        color:p.kind==='change'?'var(--danger, #ff6b6b)':p.kind==='blank'?'var(--muted, #888)':'inherit',
-                        textDecoration:checked?'line-through':'none'}}>
-                      <span>
-                        {translation&&<b>{translation}</b>}<small style={{display:"block"}}>{p.key}</small>
-
-                      </span>
-                      <span style={p.kind==='look'?{color:'#983909'}:undefined}>
-                        {p.kind==='blank'?<>空欄にする{p.value&&<small style={{marginLeft:6,fontSize:14}}>{p.value}</small>}</>:p.value}
-                        {copiedRow?.i===i&&copiedRow.version===specPasteVersion.current&&<small style={{display:"block"}}>コピーしました</small>}
-                        {ai&&<span style={{marginLeft:6,padding:'1px 4px',borderRadius:3,background:'var(--blu, #4a90e2)',color:'#fff',fontSize:14}}>AI{ai.buy&&'・仕入れ写真'}</span>}
-                        {typeof ai?.note==='string' && ai.note&&<span style={{display:'block',fontSize:14,color:'var(--muted, #888)'}}>{ai.note}</span>}
-                      </span>
-                    </button>
+                    <div className="spec-name" onClick={()=>handleSpecRowClick(p,i)}>
+                      {translation&&<b>{translation}</b>}<small>{p.key}</small>
+                      {copiedRow?.i===i&&copiedRow.version===specPasteVersion.current&&<small>コピーしました</small>}
+                    </div>
+                    <div className={'spec-value '+p.kind+(edited?' edited':'')}>
+                      <SpecInput pair={p} index={i} disabled={photoFillBusy||!canEditSpec(p)}
+                        value={canEditSpec(p)&&Object.hasOwn(specEdits,p.key)?specEdits[p.key]:specInputValue(p)}
+                        onChange={value=>setSpecEdits(old=>({...old,[p.key]:value}))} onEnter={updateSpecs}/>
+                      {edited&&<small className="spec-edited">まだ更新していません</small>}
+                      {ai&&<small><span style={{padding:'1px 4px',borderRadius:3,background:'var(--blu, #4a90e2)',color:'#fff'}}>AI{ai.buy&&'・仕入れ写真'}</span> {typeof ai.note==='string'&&ai.note}</small>}
+                      {ai&&(checked?<small className="spec-ok">✓ OK（eBay に入る）</small>:<small className="spec-edited">まだOKにしていません（空で入る）</small>)}
+                    </div>
                   </div>
                 );
               })}
+              <div className="spec-update">
+                <span>{editedSpecs.length?'直した項目 '+editedSpecs.length+'件':'直したら「更新する」を押す'}</span>
+                {editedSpecs.length>0&&<button type="button" className="btn bsec bsm" onClick={()=>setSpecEdits({})}>元に戻す</button>}
+                <button type="button" id="specUpdate" className="btn bprim" disabled={!editedSpecs.length||photoFillBusy} onClick={updateSpecs}>更新する</button>
+              </div>
             </div>
           )}
         </>
@@ -3589,7 +3694,7 @@ Style: choose from the allowed values only. Never use words from the model name.
         placeholder="ChatGPTの返答をコードブロックごと貼り付け"
         style={{marginTop:10,minHeight:120,resize:'vertical'}}
       />
-      {!!specPairs.length&&            <button className="btn bblu bsm" disabled={hasReason('duplicate')} onClick={()=>handleSpecCopy('tsv',specTsv)}>
+      {!!specPairs.length&&            <button className="btn bblu bsm" disabled={hasReason('duplicate')||editedSpecs.length>0} onClick={()=>handleSpecCopy('tsv',specTsv)}>
               {specCopied==='tsv'?'✓ コピー済み':'TSVコピー'}
             </button>}
       </Fold>
@@ -3690,7 +3795,7 @@ Style: choose from the allowed values only. Never use words from the model name.
   }
   React.useLayoutEffect(()=>{baseline.current=screen();},[revision]);
   function hasChanges(state=JSON.stringify(screen())){
-    return photos.some(p=>p.uploading||p.error)||state!==JSON.stringify(baseline.current);
+    return photos.some(p=>p.uploading||p.error)||(isWatch&&editedSpecs.length>0)||state!==JSON.stringify(baseline.current);
   }
   function startFresh(){
     if(photosReading>0) return alert('写真を読み込み中です。終わってからもう一度押してください');
@@ -4141,7 +4246,7 @@ Style: choose from the allowed values only. Never use words from the model name.
       )}
       <main className="workspace">
       <div className="fpanel">
-        <div className="fcontent">
+        <div className="fcontent" onBlurCapture={()=>{ leftLeft.current=true; setLeftTick(n=>n+1); }}>
           {!isWatch&&<div className="sec">
             <div className="sttl">商品タイプ</div>
             <div className="tgrid">
