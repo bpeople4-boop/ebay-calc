@@ -189,6 +189,12 @@
     .draft-row{border:1px solid var(--bdr);border-radius:7px;background:var(--bg);padding:10px;display:flex;align-items:center;gap:10px}
     .draft-meta{flex:1;min-width:0}
     .draft-label{font-weight:700;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .draft-label{font-size:16px}
+    .draft-title{font-size:14px;color:var(--mut);overflow-wrap:anywhere}
+    .draft-photo{position:relative;width:72px;height:72px;flex:none;border-radius:6px;overflow:hidden;display:grid;place-items:center;text-align:center;font-size:14px;color:var(--mut);background:white;border:1px solid var(--bdr)}
+    .draft-photo img{width:100%;height:100%;object-fit:cover}
+    .draft-photo.buy{border:2px dashed var(--mut)}
+    .draft-photo span{position:absolute;inset:auto 0 0;background:rgba(20,24,50,.78);color:white;font-size:13px;line-height:1.4}
     .draft-date{font-size:14px;color:var(--mut);margin-top:3px}
     .draft-actions{display:flex;gap:6px;flex-shrink:0}
     .draft-foot{padding:14px;border-top:1px solid var(--bdr);display:flex;justify-content:space-between;gap:8px}
@@ -255,7 +261,8 @@
     .number,.complete{display:grid;place-items:center;border-radius:50%;height:32px}
     .number{background:var(--txt);color:white}
     .step-body{padding:16px}
-    .step-close{display:block;width:100%;margin-top:16px}
+    .offer-floor{font-size:24px;color:#c2410c;padding:0 2px}
+    .step-close{display:block;width:calc(100% + 32px);margin:20px -16px -16px;min-height:52px;border:none;border-top:2px solid var(--acc);border-radius:0;background:var(--acc-lo);color:var(--acc);text-align:center}
     .step-body>.sec{padding:12px 0;border:none;margin:0}
     .picker{display:grid;gap:8px}
     .selection{justify-content:space-between}
@@ -291,6 +298,7 @@
       .heading{gap:6px;padding:10px;grid-template-columns:32px 1fr auto}
       .heading span{grid-row:2;grid-column:2/-1}
       .step-body{padding:10px}
+      .step-close{width:calc(100% + 20px);margin:16px -10px -10px}
     }
   </style>
 </head>
@@ -862,6 +870,35 @@ function BuyThumbnail({url}){
     <span className="pidx">仕入れ</span>
   </a>;
 }
+// 下書きの一覧に出す名前・ひとこと・日時。保存してある中身は変えない。
+function draftSummary(d){
+  const text=v=>String(v??'').trim();
+  const words=[];
+  for(const word of [d.brand,d.model,d.category==='watch'?d.wRefNumber:''].map(text).filter(Boolean)){
+    // 「seiko」と「seiko 5」のように、前の言葉で始まるときは二重に出さない。
+    const last=words[words.length-1];
+    if(last&&(word.toLowerCase()===last.toLowerCase()||word.toLowerCase().startsWith(last.toLowerCase()+' '))) words.pop();
+    words.push(word);
+  }
+  const color=d.category==='watch'?text(d.galleryPick?.dialTitle)||text(d.wSlotDial).replace(/\s+Dial$/i,''):text(d.color);
+  const saved=new Date(d.savedAt||'');
+  return {
+    name:words.join(' ')||text(d.label)||'（未入力）',
+    detail:[color,text(d.cond),text(d.listPriceUsd)&&'$'+text(d.listPriceUsd)].filter(Boolean).join('・'),
+    title:text(d.ebayTitle)||text(d.finalTitleInput),
+    saved:isNaN(saved)?'':saved.toLocaleString('ja-JP',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+' 保存',
+    photo:d.photos?.[0]?.cloudinaryUrl||'',buyPhoto:d.buyPhotos?.[0]?.cloudinaryUrl||''
+  };
+}
+function DraftPhoto({photo,buyPhoto}){
+  const [gone,setGone]=useState(false);
+  const url=photo||buyPhoto;
+  if(!url||gone) return <div className="draft-photo"><div>写真<br/>{gone?'読めません':'なし'}</div></div>;
+  return <div className={'draft-photo'+(photo?'':' buy')}>
+    <img src={url} alt="" loading="lazy" draggable={false} onDragStart={e=>e.preventDefault()} onError={()=>setGone(true)}/>
+    {!photo&&<span>仕入れ</span>}
+  </div>;
+}
 function BuyMonths({rows}){
   const months=new Map();
   for(const d of rows){
@@ -1328,7 +1365,7 @@ function OpBox({title,op,setOp,showBalsam,isOpen=true,onToggle}) {
 }
 
 // ── App ──
-function ExtraEditor({extras,onAdd,onUpdate,onRemove,onChat,presets,onAddPreset}) {
+function ExtraEditor({extras,onAdd,onUpdate,onRemove,onChat,presets,onAddPreset,hasNotes=false}) {
   const [posPreset,setPosPreset]=useState(null);
   return (
     <div className="extra-list">
@@ -1377,7 +1414,7 @@ function ExtraEditor({extras,onAdd,onUpdate,onRemove,onChat,presets,onAddPreset}
           />
         </div>
       ))}
-      <button className="btn bblu bsm" onClick={onChat}>ChatGPTで相談</button>
+      {(hasNotes||extras.some(x=>!x.presetLabel))&&<button className="btn bblu bsm" disabled={!hasNotes&&!extras.some(x=>!x.presetLabel&&x.jp.trim())} onClick={onChat}>ChatGPTで相談</button>}
     </div>
   );
 }
@@ -1404,7 +1441,7 @@ function ReadEditor({extras,refs,onAdd,onUpdate,onRemove,onChat,getWarning}) {
                       {getWarning(x.ref) && <div style={{color:'var(--acc)',fontSize:14}}>{getWarning(x.ref)}</div>}
                     </div>
                   ))}
-                  <button className="btn bblu bsm" onClick={onChat}>ChatGPTで相談</button>
+                  {extras.length>0&&<button className="btn bblu bsm" disabled={!extras.some(x=>x.jp.trim())} onClick={onChat}>ChatGPTで相談</button>}
                 </div>
                 {!extras.some(x=>x.en.trim()) && <div style={{color:'var(--red)'}}>READの中身が未入力です（説明文に枠が出ません）</div>}
               </div>
@@ -1684,11 +1721,9 @@ function OfferDetails({info,cost}){
     {cost!=null&&<>
       {list<p10&&<b style={{color:'#b91c1c'}}>この値段では利益10％に届かない（${p10}以上なら届く）</b>}
       {floor>=list&&<b>オファーは受けられない（Best Offer を付けない）</b>}
-      <div>想定利益</div>
-      <div>出品価格 ${list}　<Profit usd={list} cost={cost}/></div>
-      {floor<list&&<><b>{floor>1
-        ?'最低オファーを $'+floor+' 以上に設定すれば、中間値で返しても利益10％を確保できます！'
-        :'どの金額のオファーでも、中間値で返せば利益10％を確保できます！（最低オファーは入れなくてOK）'}</b><small>そのまま受けてよいのは ${p10} 以上</small></>}
+      {floor<list&&<div>{floor>1
+        ?<>最低オファーを <b className="offer-floor">${floor}</b> 以上に設定すれば、中間値で返しても利益10％を確保できます！</>
+        :'どの金額のオファーでも、中間値で返せば利益10％を確保できます！（最低オファーは入れなくてOK）'}</div>}
     </>}
   </>;
 }
@@ -2339,11 +2374,15 @@ function App() {
   };
 
   const handleDeleteDraft=id=>{
+    const draft=readDrafts().find(x=>x.id===id);
+    if(draft&&!confirm('この下書きを消しますか？（元に戻せません）\n'+draftSummary(draft).name+(draft.revoId?'　管理番号 '+draft.revoId:''))) return;
     if(!writeDrafts(readDrafts().filter(x=>x.id!==id))) return;
     if(currentDraftId===id){ setBuyPhotos([]); setCurrentDraftId(null); setStockItemId(null); opened.current={}; setPickerStart(null); }
   };
 
   const handleDeleteAllDrafts=()=>{
+    const count=readDrafts().length;
+    if(!count||!confirm('下書きを '+count+'件、全部消しますか？（元に戻せません）')) return;
     setBuyPhotos([]);
     localStorage.removeItem(LISTING_DRAFTS_STORAGE_KEY);
     setDraftList([]);
@@ -3294,11 +3333,11 @@ Style: choose from the allowed values only. Never use words from the model name.
         <strong>{name}</strong><span>{summary}</span><small>{step===n?'たたむ':'ひらく'}</small>
       </button>
       <div hidden={step!==n} className="step-body">{messages(n)}{children}
-        <button type="button" className="btn step-close" onClick={e=>{
+        <button type="button" className="step-close" onClick={e=>{
           const heading=e.currentTarget.closest('.step').querySelector('.heading');
           setStep(0);
           setTimeout(()=>{ heading.focus({preventScroll:true}); heading.scrollIntoView({block:'nearest'}); },0);
-        }}>「{name}」をたたむ</button>
+        }}>▲　{name}をたたむ</button>
       </div>
     </section>;
   }
@@ -3862,7 +3901,7 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(!q) return true;
     const no=q.match(/^no\.?\s*(\d+)$/);
     if(no) return sameNo(no[1],d.galleryPick?.no);
-    return [d.brand,d.model,d.label,d.wRefNumber,d.revoId,d.galleryPick?.no].some(v=>String(v || '').toLowerCase().includes(q));
+    return [d.brand,d.model,d.label,d.wRefNumber,d.revoId,d.galleryPick?.no,d.ebayTitle,d.finalTitleInput].some(v=>String(v || '').toLowerCase().includes(q));
   });
 
   const conditionPanel=(
@@ -4037,23 +4076,23 @@ Style: choose from the allowed values only. Never use words from the model name.
                 }}>一覧から選ぶ</button>}
                 <button className="btn bprim" onClick={()=>chooseStock(linkMenu.request,null)}>新しく作る</button>
               </>}
-              {filteredDrafts.length ? filteredDrafts.map(d=>(
+              {filteredDrafts.length ? filteredDrafts.map(d=>{ const info=draftSummary(d); return (
                 <div key={d.id} className="draft-row">
-                  {d.photos && d.photos[0] && (
-                    <img src={d.photos[0].cloudinaryUrl} alt="" style={{width:64,height:64,objectFit:'cover',borderRadius:6,marginRight:10,flexShrink:0}} />
-                  )}
+                  <DraftPhoto {...info}/>
                   <div className="draft-meta">
-                    <div className="draft-label">{d.label || '（未入力）'}</div>
-                    <div>{d.revoId||'番号なし'} {hasNo(d.galleryPick?.no)&&'No.'+d.galleryPick.no}</div>
+                    <div className="draft-label">{info.name}</div>
+                    {info.detail&&<div>{info.detail}</div>}
+                    <div>{d.revoId?'管理番号 '+d.revoId:'管理番号なし'}{hasNo(d.galleryPick?.no)&&'・No.'+d.galleryPick.no}</div>
+                    {info.title&&<div className="draft-title">{info.title}</div>}
                     {linkMenu&&draftNumber(d)&&numberOf(linkMenu.request.item)&&draftNumber(d)!==numberOf(linkMenu.request.item)&&<b style={{color:'var(--red)'}}>番号が違います</b>}
-                    <div className="draft-date">{d.savedAt || ''}</div>
+                    <div className="draft-date">{info.saved}</div>
                   </div>
                   <div className="draft-actions">
                     <button className="btn bblu bsm" onClick={()=>linkMenu?chooseStock(linkMenu.request,d):handleSelectDraft(d)}>選択</button>
                     {!linkMenu&&<button className="btn bsec bsm" onClick={()=>handleDeleteDraft(d.id)}>削除</button>}
                   </div>
                 </div>
-              )) : (
+              ); }) : (
                 (!linkMenu||linkMenu.rows.length>0)&&<div className="empty"><h3>保存データがありません</h3></div>
               )}
             </div>
@@ -4233,6 +4272,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                 onAdd={()=>addExtra(setLensExtras)}
                 onUpdate={(id,field,value)=>updateExtra(setLensExtras,id,field,value)}
                 onRemove={id=>removeExtra(setLensExtras,id)}
+                hasNotes={presentOpticNotes(lensOp).length>0}
                 onChat={()=>handleChatOptics('Lens', lensOp, lensExtras)}
               />
             )}
@@ -4244,6 +4284,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                   onAdd={()=>addExtra(setFinExtras)}
                   onUpdate={(id,field,value)=>updateExtra(setFinExtras,id,field,value)}
                   onRemove={id=>removeExtra(setFinExtras,id)}
+                  hasNotes={presentOpticNotes(finOp).length>0}
                   onChat={()=>handleChatOptics('Finder', finOp, finExtras)}
                 />
               )
