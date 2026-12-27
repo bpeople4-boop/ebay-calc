@@ -255,6 +255,7 @@
     .number,.complete{display:grid;place-items:center;border-radius:50%;height:32px}
     .number{background:var(--txt);color:white}
     .step-body{padding:16px}
+    .step-close{display:block;width:100%;margin-top:16px}
     .step-body>.sec{padding:12px 0;border:none;margin:0}
     .picker{display:grid;gap:8px}
     .selection{justify-content:space-between}
@@ -491,6 +492,7 @@ const WATCH_CRYSTAL_PRESETS = [
 ];
 const WATCH_BELT_PRESETS = [
   {label:'ベルト交換推奨', jp:'ベルトはお好みのものへの交換をおすすめします。', en:'We recommend replacing the strap with one of your choice.'},
+  {label:'社外ベルト', jp:'ベルトは社外品です（純正品ではありません）。', en:'The strap is an aftermarket replacement (not original).'},
 ];
 const WATCH_FUNC_PRESETS = [
   {label:'回転ベゼル（動作確認済みの個体のみ）', jp:'ベゼルは両方向（双方向）にスムーズに回転します。', en:'The bezel rotates smoothly in both directions (bidirectional).'},
@@ -1460,6 +1462,9 @@ const GALLERY_BRAND_NAMES={
   hamilton:['Hamilton'], hermes:['Hermes','HERMÈS'], longines:['Longines'], omega:['OMEGA'],
   oris:['Oris'], rado:['Rado'], seiko:['Seiko'], 'tag heuer':['TAG Heuer']
 };
+// ギャラリーの「eBay 売れた（BIN）」と同じ検索（ブランドの英語名は brand_id と同じ）。
+const soldBinUrl=pick=>pick?.brand_id&&pick.model
+  ? 'https://www.ebay.com/sch/i.html?_nkw='+encodeURIComponent(pick.brand_id+' '+pick.model)+'&LH_Sold=1&LH_BIN=1&_ipg=60' : '';
 const GALLERY_LINES={
   アルミニウム:'Aluminium', Hウォッチ:'Heure H', クリッパー:'Clipper', ケリー:'Kelly', ラリー:'Rallye',
   'D48 オクタゴン':'Octagon', ポインターデイト:'Pointer Date', バルボア:'Balboa',
@@ -1673,17 +1678,17 @@ function PriceButtons({rec,cond,choice,edited,cost,onChoose}){
 }
 function OfferDetails({info,cost}){
   if(!info) return null;
-  const {list,ddp,p10,middle,floor}=info;
+  const {list,ddp,p10,floor}=info;
   return <>
     <b>配送ポリシー US DDP ${ddp}</b>
     {cost!=null&&<>
-      <div>P10（そのまま受けてよい線） ${p10}</div>
-      {list<p10&&<b style={{color:'#b91c1c'}}>この値段では利益10％に届かない</b>}
+      {list<p10&&<b style={{color:'#b91c1c'}}>この値段では利益10％に届かない（${p10}以上なら届く）</b>}
       {floor>=list&&<b>オファーは受けられない（Best Offer を付けない）</b>}
       <div>想定利益</div>
-      {(floor>=list ? [['出品価格',list]] : [['出品価格',list],['真ん中',middle],['受ける線',floor]]).map(([label,usd])=>
-        <div key={label}>{label} ${usd}　<Profit usd={usd} cost={cost}/></div>)}
-      {floor<list&&<div>一括編集の最低オファー ${floor}</div>}
+      <div>出品価格 ${list}　<Profit usd={list} cost={cost}/></div>
+      {floor<list&&<><b>{floor>1
+        ?'最低オファーを $'+floor+' 以上に設定すれば、中間値で返しても利益10％を確保できます！'
+        :'どの金額のオファーでも、中間値で返せば利益10％を確保できます！（最低オファーは入れなくてOK）'}</b><small>そのまま受けてよいのは ${p10} 以上</small></>}
     </>}
   </>;
 }
@@ -1699,10 +1704,44 @@ const sameNo=(a,b)=>hasNo(a)&&hasNo(b)&&+a===+b;
 const bidState=i=>i.bidCond==='EXC+5'?'Exc+5':i.bidCond==='Near MINT'?'Near MINT':'';
 const hasFields=d=>[d.brand,d.model,d.wRefNumber,d.wSlotDial,d.listPriceUsd].some(v=>String(v??'').trim());
 const canFill=d=>!hasFields(d)&&!d.galleryPick&&!d.finalTitleConfirmed&&!d.finalTitleInput&&!d.ebayTitle&&!d.draftReady&&!d.draftCreatedAt;
+// 売れたタイトルに書かれた言葉を数え、3件以上あって8割以上がそろうときだけ答える。
+function soldAnswer(titles,patterns){
+  const counts=Object.entries(patterns).map(([value,re])=>[value,titles.filter(t=>re.test(t)).length]);
+  const total=counts.reduce((sum,[,n])=>sum+n,0);
+  const [value,top]=counts.reduce((a,b)=>b[1]>a[1]?b:a);
+  return total>=3&&top>=total*0.8?value:'';
+}
+const TITLE_GENDERS={"Women's":/\b(wom[ae]n|lad(?:y|ies))/i,"Men's":/\b(?:men|mens)\b/i};
+// 比べるときだけ使う（数えるほうには Unisex を入れない）。
+const ALL_GENDERS={...TITLE_GENDERS,Unisex:/\bunisex\b/i};
+const TITLE_MOVEMENTS={
+  Quartz:/\b(?:quartz|qz)\b/i,Automatic:/\b(?:automatic|auto|self[- ]?winding)\b/i,
+  'Hand-winding':/\b(?:hand[- ]?(?:winding|wound|wind)|manual(?:[- ]?(?:winding|wound|wind))?)\b/i,
+  Solar:/\bsolar\b/i,Kinetic:/\bkinetic\b/i
+};
 function galleryCards(rows){
-  return rows.flatMap(d=>d.lines.flatMap(l=>l.models.flatMap(m=>m.kinds.map(k=>({
-    survey:d.survey??d.brand.survey,brand_id:d.brand.id,line_name:l.name,model:String(m.model),kind:k
-  })))));
+  return rows.flatMap(d=>d.lines.flatMap(l=>l.models.flatMap(m=>{
+    const titles=m.kinds.flatMap(k=>(k.evidence||[]).map(e=>String(e.title??'')));
+    const wGender=soldAnswer(titles,TITLE_GENDERS),wMovement=soldAnswer(titles,TITLE_MOVEMENTS);
+    // そのカードの売れたタイトルが型番の答えと逆なら、性別は空にする。
+    const opposite=k=>{
+      const own=(k.evidence||[]).map(e=>String(e.title??''));
+      const count=g=>own.filter(t=>TITLE_GENDERS[g].test(t)).length;
+      return !!wGender&&count(wGender==="Men's"?"Women's":"Men's")>count(wGender);
+    };
+    return m.kinds.map(k=>({
+      survey:d.survey??d.brand.survey,brand_id:d.brand.id,line_name:l.name,model:String(m.model),kind:k,wGender:opposite(k)?'':wGender,wMovement
+    }));
+  })));
+}
+const titleDiffers=(value,title,patterns)=>{
+  const found=Object.keys(patterns).filter(key=>patterns[key].test(title));
+  return !!value&&found.length===1&&found[0]!==value;
+};
+// 性別が、タイトルか eBay の項目と食い違っていれば true。
+function genderMismatch(gender,title,department){
+  const expected={"Men's":'Men',"Women's":'Women',Unisex:'Unisex Adults'}[gender];
+  return titleDiffers(gender,title,ALL_GENDERS)||(!!gender&&!!department&&department!==expected);
 }
 async function resolveCard(item,previous,choose=true){
   if(!hasNo(item.galleryNo)) return {};
@@ -1733,7 +1772,7 @@ async function resolveCard(item,previous,choose=true){
     return {messages,card,notice};
   }catch(e){ return {messages:[e.message]}; }
 }
-function cardValues({brand_id,line_name,model,kind,survey},selected,condition,picked_at,bid='',mode='manual'){
+function cardValues({brand_id,line_name,model,kind,survey,wGender='',wMovement=''},selected,condition,picked_at,bid='',mode='manual'){
   const side=condition==='EXC+5'?'Exc+5':condition;
   const conflict=bid&&side!==bid;
   const priceRec=recommendPrices(kind,survey,picked_at);
@@ -1748,6 +1787,7 @@ function cardValues({brand_id,line_name,model,kind,survey},selected,condition,pi
   if(!side&&mode!=='manual') messages.push('状態を選ぶと値段が入ります');
   if(conflict&&mode!=='new') messages.push('入札のときは '+bid+' です。'+(mode==='existing'?'状態を確かめて押してください':''));
   return {messages,values:{
+    wGender,wMovement,
     priceRec,listPriceUsd:suggestedPrice(price),priceEdited:false,priceChoice:null,
     galleryPick:{brand_id,kind_id:kind.id,no:kind.no,model,line_name,picked_at,brandSpec,...colors},
     galleryColor:selected,brand,model:line,wRefNumber:line_name==='バルボア'||(unknown&&galleryJapanese(model))?'':model,
@@ -1824,12 +1864,14 @@ const reasonTargets={
   waiting:{label:'写真の読み込み待ち',step:2,target:'photos'},
   error:{label:'エラーの写真',step:2,target:'photos'},
   buyUrl:{label:'eBayに載せない写真',step:2,target:'photos'},
+  movement:{label:'ムーブメント',step:3,target:'movement'},
+  gender:{label:'性別',step:3,target:'gender'},
   rebuildTitle:{label:'タイトルの作り直し',step:3,target:'build'},
   confirmTitle:{label:'タイトルの確定',step:3,target:'final'},
   length:{label:'タイトルの長さ',step:3,target:'final'},
   specs:{label:'eBayの項目',step:6,target:'specTop'},
   rebuildSpec:{label:'eBayの項目の作り直し',step:6,target:'specTop'},
-  buyReview:{label:'仕入れ写真の見直し',step:6,target:'specTop'},
+  buyReview:{label:'AIの行の確かめ',step:6,target:'specTop'},
   duplicate:{label:'項目の重複',step:6,target:'patchSpecs'},
   number:{label:'管理番号',step:1,target:'number'},
 };
@@ -1875,6 +1917,8 @@ function App() {
     setModel(v.model);
     setWRefNumber(v.wRefNumber);
     setWSlotDial(v.wSlotDial);
+    setWGender(v.wGender);
+    setWMovement(v.wMovement);
     setFinalTitleConfirmed(false);
     notifyListing([...messages,origin?.notice]);
   }
@@ -1932,8 +1976,8 @@ function App() {
   const [wSlotMaterial,setWSlotMaterial]=useState('');
   const [wSlotFunction,setWSlotFunction]=useState('');
   const [wSlotDecoration,setWSlotDecoration]=useState('');
-  const [wMovement,setWMovement]=useState('Quartz');
-  const [wGender,setWGender]=useState("Women's");
+  const [wMovement,setWMovement]=useState('');
+  const [wGender,setWGender]=useState('');
   const [wAccessories,setWAccessories]=useState([]);
   const [wSerial,setWSerial]=useState('');
   const [wCaseChoice,setWCaseChoice]=useState('scuffs');
@@ -2164,7 +2208,7 @@ function App() {
     setWRefNumber(draft.wRefNumber ?? '');
     setWFeature(draft.wFeature ?? '');
     setWSlotSize(draft.wSlotSize ?? ''); setWSlotDial(draft.wSlotDial ?? ''); setWSlotWater(draft.wSlotWater ?? ''); setWSlotMaterial(draft.wSlotMaterial ?? ''); setWSlotFunction(draft.wSlotFunction ?? ''); setWSlotDecoration(draft.wSlotDecoration ?? '');
-    setWMovement(draft.wMovement ?? 'Quartz'); setWGender(draft.wGender ?? "Women's");
+    setWMovement(draft.wMovement ?? ''); setWGender(draft.wGender ?? '');
     setWAccessories(draft.wAccessories ?? []); setWSerial(draft.wSerial ?? '');
     setWCaseChoice(draft.wCaseChoice ?? 'scuffs'); setWCaseExtras(draft.wCaseExtras ?? []);
     setWBeltChoice(draft.wBeltChoice ?? 'scuffs'); setWBeltExtras(draft.wBeltExtras ?? []);
@@ -2266,7 +2310,7 @@ function App() {
     setWReadExtras([]);
     setWModifier('none'); setWModifierYear(''); setWRefNumber('');
     setWSlotSize(''); setWSlotDial(''); setWSlotWater(''); setWSlotMaterial(''); setWSlotFunction(''); setWSlotDecoration('');
-    setWMovement('Quartz'); setWGender("Women's"); setWAccessories([]); setWSerial('');
+    setWMovement(''); setWGender(''); setWAccessories([]); setWSerial('');
     setWCaseChoice('scuffs'); setWCaseExtras([]); setWBeltChoice('scuffs'); setWBeltExtras([]);
     setWCrystalExtras([]); setWBeltSizeCm(''); setWBeltFree(false); setWBeltDiverExt(false); setWFuncDef(true); setWBundles([]); setWBundleOther(''); setWExtraLinksCount('');
     setWFuncExtras([]);
@@ -2309,6 +2353,7 @@ function App() {
 
   const handleGenTitle=()=>{
     if(isWatch&&!cond) return alert('先に状態を選んでください');
+    if(isWatch&&(!wGender||!wMovement)) return alert('先に'+[!wMovement&&'ムーブメント',!wGender&&'性別'].filter(Boolean).join('と')+'を選んでください');
 
     if(!brand.trim() || (isWatch ? !model.trim() && !wRefNumber.trim() : !model.trim())) {
       setTitleCandidates([isWatch ? 'Brand and Line or Reference Number are required.' : 'Brand and Model are required.']);
@@ -2360,6 +2405,17 @@ function App() {
     if(!sold){ setSoldErr(true); return; }
     setSoldErr(false);
     const title=titleCandidates[0] || '';
+    const facts=[];
+    if(isWatch){
+      const fresh=specBuiltPickAt===(galleryPick?.picked_at ?? null);
+      const useful=['Dial Color','Band Color','Bezel Color','Case Color','Case Size','Band Material','Case Material','Indices','Style','Water Resistance','Year Manufactured','Features'];
+      if(fresh) specPairs.forEach((p,i)=>{
+        if(p.kind!=='ok'||specKeyCounts.get(p.key)!==1||!useful.includes(p.key)||(getSpecAi(p)&&!isSpecChecked(i))) return;
+        facts.push(p.key+': '+p.value);
+      });
+      const bundles=[...wBundles,...splitWatchBundleOther(wBundleOther)];
+      if(bundles.length) facts.push('Included: '+bundles.join(', '));
+    }
     const soldInstructions=`末尾の【Sold検索結果】は、eBayのSold検索結果ページをそのままコピーしたテキストです。
 ナビゲーション・フィルター・価格・送料・Watchers数などのノイズが大量に混ざっているので、
 実際に売れた商品タイトルの行だけを拾って分析し、下記のタイトル候補と照合したうえで
@@ -2426,13 +2482,24 @@ ${soldInstructions}
 - 特徴ワードは可変枠より優先して残す（可変枠を先に削る）
 - 絶対に削除しない：READ（ある場合）・先頭修飾語（ある場合）・コンディション・Brand・Model・Movement・Gender・Watch
 - Brand・Model・RefNumber・特徴ワードは入力文字列の綴りと中身をそのまま使用（補完・変更禁止）。ただし大文字・小文字の表記だけは、Sold検索結果の売れたタイトルの慣習に合わせてよい（例：fendi → FENDI）
-- タイトル候補に書かれていない付属品（Box・Papers・Case・New Belt など）は、Sold検索結果に多く出ていても足さない
+- タイトル候補にも【この時計で分かっていること】にも書かれていない付属品（Box・Papers・Case・New Belt など）は、Sold検索結果に多く出ていても足さない
+
+性別とムーブメントの確かめ：
+- タイトル候補の性別（Men's / Women's）やムーブメントが、Sold検索結果の同じ型番の売れたタイトルの多くと違っていたら、タイトルは変えずに、答えのいちばん最初に「⚠ 性別（またはムーブメント）が違うかもしれません」と理由を書く
+
+余った文字の使い方：
+- 今のタイトル候補は ${title.length}文字で、80文字まであと ${Math.max(0,80-title.length)}文字ある。余っていれば、買う人が検索しそうな言葉を足して、75〜80文字を目指す
+- 足してよいのは、【この時計で分かっていること】に書いてある特徴だけ。書いていない特徴（サイズ・素材・年代・防水・機能など）は、Sold検索結果に多く出ていても足さない
+- 足す順番は、Sold検索結果の売れたタイトルによく出てくる言葉から。同じ意味の言葉を2回入れない
+- ケースの色が Gold のときは「Gold Tone」、Gold と Silver の両方のときは「Two Tone」と書く（Solid Gold・18K・14K・Gold Plated など素材を決めつける言葉は、タイトル候補に書かれていなければ足さない。書かれているものは消さない）
+- 足せる特徴がもうなければ、75文字に届かなくてよい。関係のない言葉で埋めない
 
 出力形式：
 - 最終タイトル1行のみ
 - 文字数を併記
 - Sold検索結果から参考にした特徴2〜3点
 - 候補からの変更点
+- 足した言葉と、その理由（75文字に届かないときは、足せる言葉がもうない理由）
 - 最終タイトルのみを1行で出力する
 - コピペしやすいように、最終タイトルだけをコードブロックで囲む
 - 解説文や補足文はコードブロック内に入れない
@@ -2440,6 +2507,9 @@ ${soldInstructions}
 
 【タイトル候補】
 ${title}
+
+【この時計で分かっていること】
+${facts.join('\n')||'（なし）'}
 
 【Sold検索結果】
 ${sold}`;
@@ -2837,7 +2907,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const usingBuy=!photos.length&&buyPhotos.length>0;
   const reviewDisabledReason=photoFillBusy?'AIの回答を待っています'
     : photosReading>0||photos.some(p=>p.uploading)?'写真の読み込み・アップロードが終わるまで待ってください'
-    : !photos.some(p=>p.cloudinaryUrl&&!p.error)?'オークレボの写真が入ったら押せます':'';
+    : !photos.some(p=>p.cloudinaryUrl&&!p.error)?'写真がありません（左の「2 写真」に入れる）':'';
   const photoFillDisabledReason=photoFillBusy ? 'AIの回答を待っています'
     : usingBuy&&buyJob?.running ? '仕入れ写真の取り込みが終わるまで待ってください'
     : !photoFillRows.length ? '埋められるオレンジの行がありません'
@@ -2846,23 +2916,22 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     : '';
   const getSpecAi=({key,value,kind})=>kind==='ok' && specKeyCounts.get(key)===1 &&
     Object.hasOwn(specAi,key) && specAi[key]?.value===value ? specAi[key] : null;
-  const reviewRows=specPairs.filter(p=>getSpecAi(p)?.buy);
+  const reviewRows=specPairs.filter((p,i)=>getSpecAi(p)?.buy && specChecked[i]!==true);
   const aiIndices=specPairs.flatMap((p,i)=>getSpecAi(p)?[i]:[]);
   function approveAllAi(){
     setSpecChecked(prev=>({...prev,...Object.fromEntries(aiIndices.map(i=>[i,true]))}));
   }
-  function confirmBuyReview(){
-    if(reviewDisabledReason) return;
-    const next={...specAi};
-    for(const {key} of reviewRows){
-      const {buy,...rest}=next[key];
-      next[key]=rest;
-    }
-    setSpecAi(next);
-    approveAllAi();
-    setPhotoFillMsg('');
-  }
   const isSpecChecked=i=>specChecked[i]===true;
+  // 文字の欄を直しても、項目名と値が変わっていない行のOKは残す。
+  function editSpecText(text){
+    const next=parseSpecPairs(text),counts=countSpecKeys(next);
+    const kept=new Set(specPairs.filter((p,i)=>isSpecChecked(i)&&getSpecAi(p)).map(p=>p.key+'\t'+p.value));
+    specPasteVersion.current++;
+    setSpecOverwritePending(false);
+    setSpecPasteText(text);
+    setSpecChecked(Object.fromEntries(next.flatMap((p,i)=>
+      p.kind==='ok'&&counts.get(p.key)===1&&kept.has(p.key+'\t'+p.value)?[[i,true]]:[])));
+  }
   const specTsv=specPairs.map((p,i)=>`${p.key}\t${p.kind==='look' || (getSpecAi(p) && !isSpecChecked(i)) ? '' : p.value}`).join('\n');
   const remainingLook=specPairs.filter(p=>p.kind==='look').length;
   const pendingAi=aiIndices.filter(i=>!isSpecChecked(i));
@@ -2956,7 +3025,7 @@ Style: choose from the allowed values only. Never use words from the model name.
         latestPairs.forEach((pair,i)=>{
           const {key,value}=pair;
           if(!reviewRows.some(p=>p.key===key&&p.value===value)||!latest.specAi[key]?.buy||
-             latest.specAi[key].value!==value||pair.kind!=='ok') return;
+             latest.specAi[key].value!==value||pair.kind!=='ok'||latest.specChecked[i]===true) return;
           latestRows.push(pair);
           delete nextChecked[i];
           delete nextAi[key];
@@ -2993,7 +3062,8 @@ Style: choose from the allowed values only. Never use words from the model name.
       if(filled||review) setSpecAi({...nextAi,...applied});
       let message=`AIが ${filled}件埋めました`;
       if(autoOk) message+='（自動でOKにしました）';
-      if(usingBuy) message='仕入れ写真'+(content.filter(p=>p.type==='image').length)+'枚で、AIが'+filled+'件埋めました（残りはオレンジのまま。オークレボの写真が入ったら見直してください）';
+      if(usingBuy) message='仕入れ写真'+(content.filter(p=>p.type==='image').length)+'枚で、AIが'+filled+'件埋めました'+(filled?'。写真と見比べて、合っていたら「AIの行をまとめてOK」を押してください':'')
+        +(latestRows.length>filled?'（AIが分からなかった '+(latestRows.length-filled)+'件は、オークレボの写真を入れてから「写真から埋める」を押すと、その行だけ埋めます）':'');
       if(blankRows.length) message+=`（答えが出なかった・写真で決められない ${blankRows.length}件は空欄にしました）`;
       const requiredLook=PHOTO_FILL_KEEP_LOOK.filter(field=>latestPairs.some(
         ({key,kind})=>key===field && kind==='look'
@@ -3071,10 +3141,12 @@ Style: choose from the allowed values only. Never use words from the model name.
   if(stock?.mismatch) addReason("mismatch",stock.mismatch);
   else if(isWatch&&stock.cost==null) addReason("cost",'原価が分かりません（ebay-calc に管理番号がない など）。原価を手で入れてください');
   if(isWatch){
-    if(reviewRows.length) addReason('buyReview','仕入れ写真で埋めた行が'+reviewRows.length+'件あります。オークレボの写真で色などを見直してください');
+    if(reviewRows.length) addReason('buyReview','仕入れ写真で埋めた行のうち '+reviewRows.length+'件が、まだOKになっていません。写真と見比べて、合っていたら「AIの行をまとめてOK」を押してください（自信がなければ、オークレボの写真を入れてから「写真でもう一度埋める」）');
     if(photos.some(p=>isBuyUrl(p.cloudinaryUrl)||isBuyUrl(p.url))) addReason('buyUrl','仕入れ写真が出品用に入っています。外してください');
     if(galleryPick && specBuiltPickAt!==galleryPick.picked_at) addReason("rebuildSpec",'ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
     if(galleryPick && titlePickAt!==galleryPick.picked_at) addReason("rebuildTitle",'ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
+    if(!wMovement) addReason('movement','ムーブメントを選んでください');
+    if(!wGender) addReason('gender','性別を選んでください');
     if(!confirmedEbayTitle) addReason("confirmTitle",'タイトルを確定してください');
     if((ebayTitle || finalTitleInput).trim().length>80) addReason("length",'タイトルは80字以内にしてください');
     if(!readyPhotos.length || readyPhotos.length>24) addReason("photos",'写真は1〜24枚にしてください');
@@ -3196,6 +3268,11 @@ Style: choose from the allowed values only. Never use words from the model name.
         {draftReady&&!draftCreatedAt&&<b>準備完了に入っています</b>}
         {readyChanged&&<span>直した分は、まだ準備完了に入っていません</span>}
         {!!remainingAi&&!reviewRows.length&&<span>AIの行 {remainingAi}件がまだです（空で入ります）</span>}
+        {photos.length>0&&photoFillRows.length>0&&<span>「写真から埋める」で埋められる行が {photoFillRows.length}件あります</span>}
+        {genderMismatch(wGender,confirmedEbayTitle,specPairs.find(p=>p.key==='Department'&&p.kind==='ok')?.value)&&
+          <span style={{color:'var(--red)'}}>性別（{wGender}）が、タイトルか eBay の項目と違います。作り直してください</span>}
+        {titleDiffers(wMovement,confirmedEbayTitle,TITLE_MOVEMENTS)&&
+          <span style={{color:'var(--red)'}}>ムーブメント（{wMovement}）が、タイトルと違います。作り直してください</span>}
         {beltMissing&&<span>ベルトの長さがまだです</span>}
         {!listPriceUsd&&<span>出品価格がまだです</span>}
       </div>
@@ -3216,7 +3293,13 @@ Style: choose from the allowed values only. Never use words from the model name.
         <b className={done?'complete':'number'}>{done?'✓':n}</b>
         <strong>{name}</strong><span>{summary}</span><small>{step===n?'たたむ':'ひらく'}</small>
       </button>
-      <div hidden={step!==n} className="step-body">{messages(n)}{children}</div>
+      <div hidden={step!==n} className="step-body">{messages(n)}{children}
+        <button type="button" className="btn step-close" onClick={e=>{
+          const heading=e.currentTarget.closest('.step').querySelector('.heading');
+          setStep(0);
+          setTimeout(()=>{ heading.focus({preventScroll:true}); heading.scrollIntoView({block:'nearest'}); },0);
+        }}>「{name}」をたたむ</button>
+      </div>
     </section>;
   }
 
@@ -3311,8 +3394,10 @@ Style: choose from the allowed values only. Never use words from the model name.
   const ebaySendDisabledReason = !parsedEbayDraft ? '下書きのアドレスを貼ってください'
     : !confirmedEbayTitle ? 'タイトルを確定してください'
     : !specPairs.length ? 'Item Specifics の一覧がありません'
+    : hasReason('duplicate') ? '項目名が重複しています'
+    : hasReason('rebuildSpec') ? '『アプリの入力から作る』を押してください'
     : photoFillBusy ? 'AIの回答を待っています'
-    : reviewRows.length ? '仕入れ写真で埋めた行を見直してください'
+    : reviewRows.length ? '仕入れ写真で埋めた行を、写真と見比べてOKにしてください'
     : '';
   const ebaySentChanged = ebaySent && (
     parsedEbayDraft?.draftId !== ebaySent.draftId ||
@@ -3360,9 +3445,8 @@ Style: choose from the allowed values only. Never use words from the model name.
   const itemSpecificsChatPanel = isWatch && (
     <div className="sec" style={{marginTop:10}}>
 <div id="specTop" tabIndex={-1}>{messages(6)}</div>
-      {reviewRows.length>0&&<div style={{marginBottom:8,display:'flex',flexWrap:'wrap',gap:8}}>
+      {reviewRows.length>0&&photos.length>0&&<div style={{marginBottom:8,display:'flex',flexWrap:'wrap',gap:8}}>
         <button className="btn bblu bsm" disabled={!!reviewDisabledReason} onClick={()=>handlePhotoFill(true)}>写真でもう一度埋める</button>
-        <button className="btn bsec bsm" disabled={!!reviewDisabledReason} onClick={confirmBuyReview}>目で見直した（AIの行 {aiIndices.length}件を全部OK）</button>
         {reviewDisabledReason&&<div className="note">{reviewDisabledReason}</div>}
       </div>}
       <button type="button" className="btn bblu bsm" style={{marginLeft:6}} ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
@@ -3372,10 +3456,9 @@ Style: choose from the allowed values only. Never use words from the model name.
         写真から埋める
       </button>
       {remainingAi>0&&<>
-        <button type="button" className="btn bblu bsm" style={{marginLeft:6}} disabled={photoFillBusy||reviewRows.length>0} onClick={approveAllAi}>
+        <button type="button" className="btn bblu bsm" style={{marginLeft:6}} disabled={photoFillBusy} onClick={approveAllAi}>
           AIの行をまとめてOK（{remainingAi}件）
         </button>
-        {reviewRows.length>0&&<div className="note">仕入れ写真の見直しが先です</div>}
       </>}
       {photoFillDisabledReason&&<div className="note">{photoFillDisabledReason}</div>}
       <div className="note">青い「AI」の行は、写真と見比べて合っていたらOKにする（OKにした行だけ値が eBay に入る）</div>
@@ -3386,8 +3469,8 @@ Style: choose from the allowed values only. Never use words from the model name.
       {specPairs.length>0&&(
         <>
           <div className="note" style={{marginTop:4}}>
-            {remainingAi||remainingLook||reviewRows.length
-              ? `残り　AIの確かめ ${remainingAi}件・オレンジ ${remainingLook}件${reviewRows.length?'・仕入れ写真の見直し '+reviewRows.length+'件':''}／全 ${specPairs.length}件`
+            {remainingAi||remainingLook
+              ? `残り　AIの確かめ ${remainingAi}件・オレンジ ${remainingLook}件／全 ${specPairs.length}件`
               : '全部済み'}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
@@ -3463,11 +3546,11 @@ Style: choose from the allowed values only. Never use words from the model name.
       </button>
       <textarea id="patchSpecs"
         value={specPasteText}
-        onChange={e=>{specPasteVersion.current++;setSpecOverwritePending(false);setSpecPasteText(e.target.value);setSpecChecked({});}}
+        onChange={e=>editSpecText(e.target.value)}
         placeholder="ChatGPTの返答をコードブロックごと貼り付け"
         style={{marginTop:10,minHeight:120,resize:'vertical'}}
       />
-      {!!specPairs.length&&            <button className="btn bblu bsm" onClick={()=>handleSpecCopy('tsv',specTsv)}>
+      {!!specPairs.length&&            <button className="btn bblu bsm" disabled={hasReason('duplicate')} onClick={()=>handleSpecCopy('tsv',specTsv)}>
               {specCopied==='tsv'?'✓ コピー済み':'TSVコピー'}
             </button>}
       </Fold>
@@ -3499,6 +3582,9 @@ Style: choose from the allowed values only. Never use words from the model name.
         );
       })}
       {titleCandidates[0]&&!titleCandidates[0].startsWith('Error:')&&!titleCandidates[0].startsWith('Brand and ')&&(
+        <>
+        {isWatch&&soldBinUrl(galleryPick)&&<a className="btn" style={{display:'inline-block',marginTop:12,textDecoration:'none'}} href={soldBinUrl(galleryPick)} target="_blank" rel="noreferrer">
+          eBay 売れた（BIN）　{no} {galleryPick.model}</a>}
         <Fold name="sold" label="ChatGPTに相談する" {...foldProps} plain={!isWatch}>
           <label className="input-label" htmlFor="sold-text" style={{display:'block'}}>Sold検索結果を貼り付け（eBayのSold画面でCtrl+A → Ctrl+C）</label>
           <textarea
@@ -3517,8 +3603,10 @@ Style: choose from the allowed values only. Never use words from the model name.
           <button className="btn bblu bfull" onClick={handleConsultChatGPT} style={{marginTop:8}}>
             {promptCopied?'コピーしました！ChatGPTでCtrl+V':'プロンプトをコピーしてChatGPTを開く'}
           </button>
+          {isWatch&&<div className="note">先に「写真から埋める」をしてOKにしておくと、ベルトやベゼルの色も ChatGPT に渡せます</div>}
           {promptCopyError&&<div style={{fontSize:14,color:'var(--red)',marginTop:4}}>コピーに失敗しました。もう一度押してください</div>}
         </Fold>
+        </>
       )}
     </div>
   );
@@ -4199,7 +4287,7 @@ Style: choose from the allowed values only. Never use words from the model name.
               <button onClick={()=>setPickerOpen(!pickerOpen)}>{pickerOpen?'たたむ':'No. を選び直す'}</button></div>}
               <GalleryPicker show={pickerOpen} start={pickerStart} key={pickerKey} pick={galleryPick} color={galleryColor} onPick={applyGalleryCard}
                 needsBuild={galleryPick && (titlePickAt!==galleryPick.picked_at || specBuiltPickAt!==galleryPick.picked_at || !finalTitleConfirmed)}
-                onRemove={()=>{setPriceRec(null);setPriceChoice(null);setGalleryPick(null);setGalleryColor('');}}/>
+                onRemove={()=>{setPriceRec(null);setPriceChoice(null);setGalleryPick(null);setGalleryColor('');setWGender('');setWMovement('');}}/>
 {conditionPanel}
 <div className="sttl">出品価格</div>
                 {priceRec&&<PriceButtons rec={priceRec} cond={cond} choice={priceChoice} edited={priceEdited} cost={stock.cost}
@@ -4238,8 +4326,8 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div className="input-label" style={{marginTop:8}}>特徴ワード（自由入力）</div><input type="text" value={wFeature} onChange={e=>setWFeature(e.target.value)} placeholder="5 Colors Change Belts" />
               <div className="input-label">サイズ</div><div className="chklist">{WATCH_SLOT_PRESETS.size.map(x=><div key={x} className={`chkbtn ${wSlotSize===x?'on':''}`} onClick={()=>setWSlotSize(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotSize} onChange={e=>setWSlotSize(e.target.value)} onBlur={()=>setWSlotSize(p=>normalizeMm(p))} placeholder="28（mmは省略可）" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>ダイアル色</div><div className="chklist">{WATCH_SLOT_PRESETS.dial.map(x=><div key={x} className={`chkbtn ${wSlotDial===x?'on':''}`} onClick={()=>setWSlotDial(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotDial} onChange={e=>setWSlotDial(e.target.value)} placeholder="Gold Dial" style={{marginTop:4}} />
-              <div className="input-label">ムーブメント</div><div className="chklist">{WATCH_MOVEMENTS.map(x=><div key={x} className={`chkbtn ${wMovement===x?'on':''}`} onClick={()=>setWMovement(x)}><span className="dot" />{x}</div>)}</div>
-              <div className="input-label">性別</div><div className="chklist">{WATCH_GENDERS.map(x=><div key={x} className={`chkbtn ${wGender===x?'on':''}`} onClick={()=>setWGender(x)}><span className="dot" />{x}</div>)}</div>
+              <div className="input-label">ムーブメント</div><div className="note">No. を選ぶと、売れたタイトルから自動で入る（はっきりしない型番は空のまま）。実物でも確かめる</div><div className="chklist" id="movement" tabIndex={-1}>{WATCH_MOVEMENTS.map(x=><div key={x} className={`chkbtn ${wMovement===x?'on':''}`} onClick={()=>setWMovement(x)}><span className="dot" />{x}</div>)}</div>
+              <div className="input-label">性別</div><div className="chklist" id="gender" tabIndex={-1}>{WATCH_GENDERS.map(x=><div key={x} className={`chkbtn ${wGender===x?'on':''}`} onClick={()=>setWGender(x)}><span className="dot" />{x}</div>)}</div>
             <Fold name="words" label="ほかの言葉を足す" {...foldProps}>
               <div className="input-label" style={{marginTop:8}}>防水性能</div><div className="chklist">{WATCH_SLOT_PRESETS.water.map(x=><div key={x} className={`chkbtn ${wSlotWater===x?'on':''}`} onClick={()=>setWSlotWater(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotWater} onChange={e=>setWSlotWater(e.target.value)} placeholder="100m" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>素材</div><div className="chklist">{WATCH_SLOT_PRESETS.material.map(x=><div key={x} className={`chkbtn ${wSlotMaterial===x?'on':''}`} onClick={()=>setWSlotMaterial(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotMaterial} onChange={e=>setWSlotMaterial(e.target.value)} placeholder="Stainless Steel" style={{marginTop:4}} />
