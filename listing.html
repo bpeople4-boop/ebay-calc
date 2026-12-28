@@ -248,6 +248,7 @@
     .figures b{display:block;color:var(--txt);font-size:17px}
     .chips{grid-column:2/-1;flex-wrap:wrap;gap:6px;color:var(--mut);font-size:14px}
     .chips button{border-radius:22px}
+    .app .chips .soft{border-style:dashed;color:var(--mut)}
     .action{justify-content:flex-end;max-width:30vw}
     .action button:not(.link){font-size:17px;min-height:50px;padding-inline:18px}
     .next{background:#c2410c;color:white;border:none}
@@ -1813,10 +1814,13 @@ function offerInfo(value,cost){
   const ddp=ddpCalc(list,'watch');
   if(cost==null) return {list,ddp};
   const p10=Math.ceil((5000+cost)/(158*0.685));
-  const floor=Math.ceil(2*p10-list);
+  // 大元8章（2026-12-28）：最低オファーは出品価格の6割より下げない。93％以上（10％の値段のほうが高ければそちら）はそのまま受ける。
+  const share=percent=>Math.ceil(Math.round(list*100)*percent/10000);
+  const floor=Math.max(Math.ceil(2*p10-list),share(60));
+  const accept=Math.max(share(93),p10);
   const middle=Math.ceil((list+floor)/2);
   // 返す額（真ん中）が出品価格以上になる品は、値引きの余地がないのでオファーなし。
-  return {list,ddp,p10,floor,middle,offer:floor<list&&middle<list};
+  return {list,ddp,p10,floor,middle,accept,offer:floor<list&&middle<list};
 }
 
 function Profit({usd,cost}){
@@ -1856,16 +1860,17 @@ function PriceButtons({rec,cond,choice,edited,cost,onChoose}){
 }
 function OfferDetails({info,cost,choice}){
   if(!info) return null;
-  const {list,ddp,p10,floor,offer}=info;
+  const {list,ddp,p10,floor,accept,offer}=info;
   return <>
     <b>配送ポリシー US DDP ${ddp}</b>
     {cost!=null&&<>
       {list<p10&&<b style={{color:'#b91c1c'}}>この値段では利益10％に届かない（${p10}以上なら届く）</b>}
       {!offer&&<div className="no-offer"><b>オファーなしで行きましょう！</b>{list>=p10&&<small>利益10％を残すと、値引きできる幅がほとんどありません</small>}</div>}
       {offer&&choice==='なし'&&<div>Best Offer を「なし」にしたので、オファーなしで出ます</div>}
-      {offer&&choice!=='なし'&&<div>{floor>1
-        ?<>最低オファー <b className="offer-floor">${floor}</b> で自動で入ります。中間値で返しても利益10％を確保できます！</>
-        :'どの金額のオファーでも、中間値で返せば利益10％を確保できます！（最低オファーは入りません）'}</div>}
+      {offer&&choice!=='なし'&&<>
+        <div>最低オファー <b className="offer-floor">${floor}</b> で自動で入ります（これより下は eBay が断る）</div>
+        <div><b>${accept}</b> 以上ならそのまま受ける。その間は中間値で返す（利益10％を確保できます！）</div>
+      </>}
     </>}
   </>;
 }
@@ -3363,7 +3368,7 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(specPairs.length&&specBuiltPickAt!==(galleryPick?.picked_at??null)) addReason("rebuildSpec",'ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
     if(galleryPick && titlePickAt!==galleryPick.picked_at) addReason("rebuildTitle",'ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
     const room=offerInfo(listPriceUsd,stock.cost);
-    if(bestOffer==='あり'&&room?.p10&&!room.offer) addReason('offer','値引きの余地がないので、Best Offer を「なし」か「未選択」にしてください');
+    if(bestOffer==='あり'&&room?.p10&&!room.offer) addReason('offer','値引きの余地がないので、Best Offer を「なし」か「自動」にしてください');
     if(!wMovement) addReason('movement','ムーブメントを選んでください');
     if(!wGender) addReason('gender','性別を選んでください');
     if(!confirmedEbayTitle) addReason("confirmTitle",'タイトルを確定してください');
@@ -3413,10 +3418,17 @@ Style: choose from the allowed values only. Never use words from the model name.
     const next=syncSpecText(specPasteText,before.text,leftSpecs);
     if(next!==specPasteText) editSpecText(next);
   },[isWatch,photoFillBusy,leftKey,leftSpecs,leftTick]);
+  // 前からの下書きなど、長さはあるのに右に「最大の手首周り」の行がないとき、長さの欄を離れたら足す。
+  const addWristRow=()=>{
+    if(photoFillBusy||!specPairs.length||specPairs.some(p=>p.key==='Max Wrist Size')) return;
+    const without=leftSpecs.split('\n').filter(line=>!line.startsWith('Max Wrist Size:')).join('\n');
+    const next=syncSpecText(specPasteText,without,leftSpecs);
+    if(next!==specPasteText) editSpecText(next);
+  };
   const hasReason=key=>readyReasons.some(r=>r.key===key);
   const auto={
     brand:isWatch&&!(galleryPick&&brand.trim()&&(model.trim()||wRefNumber.trim())),
-    words:!!(wSlotWater||wSlotMaterial||wSlotFunction||wSlotDecoration||wSerial),
+    words:!!(wSlotWater||wSlotMaterial||wSlotFunction||wSlotDecoration),
     direct:!!(ebayDraftUrl||ebaySendMsg),edit:hasReason('duplicate'),sold:!!soldText
   };
   const foldProps={folds,setFolds};
@@ -3517,6 +3529,7 @@ Style: choose from the allowed values only. Never use words from the model name.
           <span style={{color:'var(--red)'}}>性別（{wGender}）が、タイトルか eBay の項目と違います。作り直してください</span>}
         {titleDiffers(wMovement,confirmedEbayTitle,TITLE_MOVEMENTS)&&
           <span style={{color:'var(--red)'}}>ムーブメント（{wMovement}）が、タイトルと違います。作り直してください</span>}
+        {!wSerial.trim()&&<button className="soft" onClick={()=>jump({step:1,target:'serial'})}>シリアル番号（なければ空でOK）</button>}
         {beltMissing&&<span>ベルトの長さがまだです</span>}
       </div>
     </section>;
@@ -3600,7 +3613,7 @@ Style: choose from the allowed values only. Never use words from the model name.
   function listingRow(d){
     const item=d.draftReady,{cost,stored}=candidateCost(d),info=offerInfo(item.listPriceUsd,cost);
     const offer=!!info?.offer&&d.bestOffer!=='なし';
-    return {d,item,cost,stored,info,offer,minOffer:offer&&info.floor>1?String(info.floor):'',ddp:info?.ddp,
+    return {d,item,cost,stored,info,offer,minOffer:offer?String(info.floor):'',ddp:info?.ddp,
       grade:ebayGrade(item.cond,d.ebayGrade),sheet:sheetState(item.revoId,d.stockItemId),made:madeOf(item.revoId)};
   }
   const rowKey=(row,time)=>buildListingCsv([row],'VerifyAdd',time);
@@ -3613,7 +3626,7 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(cost==null) listingErrors.push('原価が分かりません：'+label);
     if(REQUIRED_SPECS.some(k=>!values.get(k))) listingErrors.push('Brand・Department・Type のどれかが空：'+label);
     if(item.photos.length>MAX_LISTING_PHOTOS) listingErrors.push('写真が'+MAX_LISTING_PHOTOS+'枚より多い（'+item.photos.length+'枚）：'+label);
-    if(d.bestOffer==='あり'&&info?.p10&&!info.offer) listingErrors.push('Best Offer が「あり」ですが、値引きの余地がありません。その下書きを開いて、左の Best Offer を「なし」か「未選択」にして保存してください：'+label);
+    if(d.bestOffer==='あり'&&info?.p10&&!info.offer) listingErrors.push('Best Offer が「あり」ですが、値引きの余地がありません。その下書きを開いて、左の Best Offer を「なし」か「自動」にして保存してください：'+label);
     if(sheet==='sold') listingErrors.push('利益計算シートで売却・返品済みです：'+label);
     if(sheet==='junk') listingErrors.push('利益計算シートで損切りの商品です：'+label);
   }
@@ -4312,7 +4325,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                     </select>:grade==='Parts'?'For parts':grade}</td>
                     <td>{s.photos.length}</td><td>{s.listPriceUsd?'$'+s.listPriceUsd:'—'}</td>
                     <td>{info?<div style={{whiteSpace:'normal'}}>US DDP ${ddp}{cost!=null&&<>
-                      <div>{offer?minOffer?'最低オファー $'+minOffer:'オファーあり（最低なし）':'オファーなし'}</div>
+                      <div>{offer?'最低オファー $'+minOffer+'（$'+info.accept+' 以上は受ける）':'オファーなし'}</div>
                       <div>想定利益 <Profit usd={info.list} cost={cost}/></div>
                       {stored&&<div className="mark">原価は仮</div>}
                     </>}</div>:'—'}</td>
@@ -4637,8 +4650,9 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,165px),1fr))',alignItems:'end',gap:8}}>
               <label className="input-label">出品価格（ドル）<input id="price" autoComplete="off" type="text" inputMode="decimal" value={listPriceUsd} onChange={e=>{setListPriceUsd(e.target.value);setPriceEdited(true);setPriceChoice(null);}}/></label>
               <label className="input-label">管理番号（オークレボ）<input id="number" autoComplete="off" type="text" value={revoId} onChange={e=>setRevoId(e.target.value)} onBlur={()=>setRevoId(normalizeRevoId(revoId))}/></label>
+              <label className="input-label">シリアル番号<input id="serial" autoComplete="off" type="text" value={wSerial} onChange={e=>setWSerial(e.target.value)}/></label>
               <label className="input-label">Best Offer<select id="bestOffer" style={{display:"block",width:"100%"}} value={bestOffer} onChange={e=>setBestOffer(e.target.value)}>
-                  <option value="">未選択（自動で決める）</option><option>あり</option><option>なし</option>
+                  <option value="">自動</option><option>あり</option><option>なし</option>
                 </select></label>
               </div>
               {stock.mismatch&&<div className="warning">{stock.mismatch}</div>}
@@ -4675,7 +4689,6 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div className="input-label" style={{marginTop:8}}>素材</div><div className="chklist">{WATCH_SLOT_PRESETS.material.map(x=><div key={x} className={`chkbtn ${wSlotMaterial===x?'on':''}`} onClick={()=>setWSlotMaterial(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotMaterial} onChange={e=>setWSlotMaterial(e.target.value)} placeholder="Stainless Steel" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>機能</div><div className="chklist">{WATCH_SLOT_PRESETS.function.map(x=><div key={x} className={`chkbtn ${wSlotFunction===x?'on':''}`} onClick={()=>setWSlotFunction(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotFunction} onChange={e=>setWSlotFunction(e.target.value)} placeholder="Chronograph" style={{marginTop:4}} />
               <div className="input-label" style={{marginTop:8}}>装飾</div><div className="chklist">{WATCH_SLOT_PRESETS.decoration.map(x=><div key={x} className={`chkbtn ${wSlotDecoration===x?'on':''}`} onClick={()=>setWSlotDecoration(x)}><span className="dot" />{x}</div>)}</div><input type="text" value={wSlotDecoration} onChange={e=>setWSlotDecoration(e.target.value)} placeholder="Diamonds" style={{marginTop:4}} />
-              <div className="input-label">シリアル番号</div><input type="text" value={wSerial} onChange={e=>setWSerial(e.target.value)} />
             </Fold>
               <button id="build" className="btn bprim bfull" onClick={handleGenTitle} style={{marginTop:12}}>タイトルを組み立てる</button>
               {titleTools}
@@ -4737,7 +4750,7 @@ Style: choose from the allowed values only. Never use words from the model name.
               <div className="sttl">ベルトの長さ</div>
               <div className="chklist"><div className={`chkbtn ${wBeltFree?'on':''}`} onClick={()=>setWBeltFree(p=>!p)}><span className="dot" />Free</div></div>
               <div className="fcol" style={{marginTop:6}}><div className={`fopt2 ${wBeltDiverExt?'on':''}`} onClick={()=>setWBeltDiverExt(p=>!p)}><span className="en">with the diver extension unfolded</span><span className="jp">ダイバーエクステンションを広げた状態のサイズ（Freeオフのときだけ有効）</span></div></div>
-              <input type="text" value={wBeltSizeCm} onChange={e=>setWBeltSizeCm(e.target.value)} onBlur={()=>setWBeltSizeCm(p=>normalizeBeltSizeCm(p))} placeholder="16.5" style={{marginTop:4}} />
+              <input type="text" value={wBeltSizeCm} onChange={e=>setWBeltSizeCm(e.target.value)} onBlur={()=>{setWBeltSizeCm(p=>normalizeBeltSizeCm(p));addWristRow();}} placeholder="16.5" style={{marginTop:4}} />
               <div className="note">cm単位。未入力＝Free / 数値のみ＝実寸表記 / Free＋数値＝「Free (MAX ○cm / ○inch)」</div>
               <div className="note" style={{marginTop:4,color:'var(--acc)'}}>
                 <span style={{whiteSpace:'normal'}}>出力プレビュー：{formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})}<button type="button" className={`spec-copy-btn ${beltSizeCopied?'done':''}`} style={{position:'static',transform:'none',display:'inline-flex',verticalAlign:'middle',marginLeft:6,width:'auto',minWidth:32,padding:'0 5px'}} title="Belt Sizeをコピー" onClick={()=>copyText(formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})).then(()=>{setBeltSizeCopied(true);setTimeout(()=>setBeltSizeCopied(false),2500);})}>{beltSizeCopied?'コピー済み':'⧉'}</button></span>
