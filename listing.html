@@ -274,6 +274,13 @@
     .app .spec-value .spec-ok{color:var(--grn);font-weight:700}
     .spec-update{position:sticky;bottom:-16px;z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:10px;background:white;border-top:2px solid var(--acc);border-radius:0 0 6px 6px}
     .spec-update span{flex:1;min-width:150px;font-weight:700}
+    .no-offer{padding:8px 10px;border-left:4px solid #c2410c;background:#fff7ed}
+    .no-offer b{display:block;font-size:18px;color:#983909}
+    .no-offer small{font-size:14px}
+    .candidate-table .mark{color:#983909;font-weight:700}
+    .listing-csv{display:grid;gap:10px;margin:14px 0;padding:14px;border:2px solid var(--acc);border-radius:8px}
+    .listing-csv .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+    .app .listing-csv input[type=datetime-local]{width:auto;margin:0;min-height:40px}
     .offer-floor{font-size:24px;color:#c2410c;padding:0 2px}
     .step-close{display:block;width:calc(100% + 32px);margin:20px -16px -16px;min-height:52px;border:none;border-top:2px solid var(--acc);border-radius:0;background:var(--acc-lo);color:var(--acc);text-align:center}
     .step-body>.sec{padding:12px 0;border:none;margin:0}
@@ -1541,13 +1548,78 @@ function buildDraftCsv(items){
   return lines.join('\r\n')+'\r\n';
 }
 
-function downloadDraftCsv(items){
-  const stamp=new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','_');
+// 出品用の CSV（確かめる＝VerifyAdd／予約＝Add）。値の決まりは大元8章。12/27 に1本で7つとも入るのを確かめた形。
+const EBAY_LISTING={country:'JP',location:'Ikoma, Nara',returns:'フリーリターン',payment:'bui it now',store:'24403845015'};
+// eBay にある配送ポリシー「US DDP $○」（2026-12-27）。
+const DDP_POLICIES=[...Array.from({length:16},(_,i)=>15+i*5),100,105,120];
+const CONDITION_IDS={Excellent:'2990',Good:'3000',Fair:'3010',Parts:'7000'};
+const HOUR=3600000,MAX_LISTING_PHOTOS=12;
+const REQUIRED_SPECS=['Brand','Department','Type'];
+function ebayGrade(cond,chosen){
+  if(cond==='For parts or repair') return 'Parts';
+  if(cond==='Exc+5') return chosen==='Excellent'?'Excellent':'Good';
+  return watchCondition(cond).grade;
+}
+// 予約の日時は、パソコンの地域に関係なく日本時間として読む。
+const jstTime=value=>/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value)?Date.parse(value+':00+09:00'):NaN;
+const jstStamp=ms=>new Date(ms+9*HOUR).toISOString().slice(0,16);
+const jstLabel=ms=>{
+  const d=new Date(ms+9*HOUR);
+  return (d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日（'+'日月火水木金土'[d.getUTCDay()]+'） '+jstStamp(ms).slice(11);
+};
+function scheduleError(value,now=Date.now()){
+  const time=jstTime(value);
+  if(!Number.isFinite(time)) return '予約の日時を入れてください';
+  if(time<now+3*HOUR) return '予約の日時は、今から3時間より先にしてください';
+  if(time>now+20*24*HOUR) return '予約の日時は、今から20日以内にしてください';
+  return '';
+}
+function buildListingCsv(rows,action,time){
+  const specs=rows.map(({item})=>new Map(item.specRows.filter(p=>p.key!=='UPC'&&p.value).map(p=>[p.key,p.value])));
+  const keys=[...new Set(specs.flatMap(m=>[...m.keys()]))];
+  const start=new Date(time).toISOString().slice(0,19).replace('T',' ');
+  const lines=[['*Action(SiteID=US|Country='+EBAY_LISTING.country+'|Currency=USD|Version=1193|CC=UTF-8)','Custom Label (SKU)','Category ID','Title','Schedule Time',
+    'P:UPC','Start price','Quantity','Item photo URL','Condition ID','Description','Format','Duration','Best Offer Enabled','Minimum Best Offer Price',
+    'Location','Shipping profile name','Return profile name','Payment profile name','StoreCategory',...keys.map(k=>'C:'+k)]];
+  rows.forEach(({item,grade,offer,minOffer,ddp},i)=>lines.push([action,item.revoId,'31387',item.title,start,
+    'Does not apply',item.listPriceUsd,'1',item.photos.join('|'),CONDITION_IDS[grade],item.html.replace(/[\r\n]/g,''),'FixedPrice','GTC',offer?'1':'0',minOffer,
+    EBAY_LISTING.location,'US DDP $'+ddp,EBAY_LISTING.returns,EBAY_LISTING.payment,EBAY_LISTING.store,
+    ...keys.map(k=>{
+      const v=specs[i].get(k) ?? '';
+      return (k==='Features'||k==='Case Color')?v.replaceAll(', ','|'):v;
+    })]));
+  return lines.map(line=>line.map(csvCell).join(',')).join('\r\n')+'\r\n';
+}
+// 予約・下書きの CSV を作った印。下書きを消しても残るように、管理番号ごとに持つ。
+const MADE_KEY='listing_made_csv';
+function madeLog(){
+  try{
+    const log=JSON.parse(localStorage.getItem(MADE_KEY));
+    if(log&&typeof log==='object'&&!Array.isArray(log)) return log;
+  }catch{}
+  return {};
+}
+const madeOf=(revoId,log=madeLog())=>revoId&&Object.hasOwn(log,revoId)?log[revoId]:null;
+const madeText=m=>m.kind==='schedule'?'予約の CSV を作った（'+jstLabel(m.start)+' 開始）':m.kind==='draft'?'下書きの CSV を作った':'前に「作成済み」にした';
+// keepOld：もう印がある番号は、前の印を残す。
+function writeMade(revoIds,mark,keepOld=false,failed='CSV は作っていません'){
+  const log=madeLog(),adding=revoIds.filter(no=>no&&!(keepOld&&madeOf(no,log)));
+  if(!adding.length) return true;
+  for(const no of adding) log[no]={at:new Date().toISOString(),...mark};
+  try{ localStorage.setItem(MADE_KEY,JSON.stringify(log)); return true; }
+  catch{ if(failed) alert('印を保存できなかったので、'+failed+'（容量がいっぱいかもしれません）'); return false; }
+}
+function downloadCsv(name,text){
   const link=document.createElement('a');
-  link.download='ebay_drafts_'+stamp+'.csv';
-  link.href=URL.createObjectURL(new Blob([buildDraftCsv(items)],{type:'text/csv;charset=utf-8'}));
+  link.download=name;
+  link.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+}
+
+function downloadDraftCsv(items){
+  const stamp=new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','_');
+  downloadCsv('ebay_drafts_'+stamp+'.csv',buildDraftCsv(items));
 }
 
 
@@ -1661,6 +1733,16 @@ function watchCost(revoId,manual,stockItemId){
   return fallback;
 }
 
+// 利益計算シートでの今の状態。つながった行に加えて、同じ管理番号の行も見る。
+function sheetState(revoId,stockItemId){
+  const items=stockItems(),same=items.filter(i=>!!revoId&&numberOf(i)===revoId);
+  const linked=stockItemId!=null?items.filter(i=>i.id===stockItemId):same;
+  const sold=i=>['sold','returned','purchaseReturned'].includes(i.status)||(!!i.saleDate&&!String(i.saleDate).startsWith('1900'));
+  if(linked.some(i=>i.isJunk&&!sold(i))) return 'junk';
+  if(linked.length&&linked.every(sold)) return 'sold';
+  return [...linked,...same].some(i=>!sold(i)&&(!i.status||i.status==='unsold'))?'listed':'';
+}
+
 const priceSide=c=>['Top MINT','MINT','Near MINT'].includes(c)?'nm':c==='Exc+5'?'exc5':null;
 const priceTiers={strong:'強気',median:'相場',weak:'弱気'};
 function tukeyRows(values){
@@ -1732,7 +1814,9 @@ function offerInfo(value,cost){
   if(cost==null) return {list,ddp};
   const p10=Math.ceil((5000+cost)/(158*0.685));
   const floor=Math.ceil(2*p10-list);
-  return {list,ddp,p10,floor,middle:Math.ceil((list+floor)/2)};
+  const middle=Math.ceil((list+floor)/2);
+  // 返す額（真ん中）が出品価格以上になる品は、値引きの余地がないのでオファーなし。
+  return {list,ddp,p10,floor,middle,offer:floor<list&&middle<list};
 }
 
 function Profit({usd,cost}){
@@ -1770,17 +1854,18 @@ function PriceButtons({rec,cond,choice,edited,cost,onChoose}){
     })}
   </>;
 }
-function OfferDetails({info,cost}){
+function OfferDetails({info,cost,choice}){
   if(!info) return null;
-  const {list,ddp,p10,floor}=info;
+  const {list,ddp,p10,floor,offer}=info;
   return <>
     <b>配送ポリシー US DDP ${ddp}</b>
     {cost!=null&&<>
       {list<p10&&<b style={{color:'#b91c1c'}}>この値段では利益10％に届かない（${p10}以上なら届く）</b>}
-      {floor>=list&&<b>オファーは受けられない（Best Offer を付けない）</b>}
-      {floor<list&&<div>{floor>1
-        ?<>最低オファーを <b className="offer-floor">${floor}</b> 以上に設定すれば、中間値で返しても利益10％を確保できます！</>
-        :'どの金額のオファーでも、中間値で返せば利益10％を確保できます！（最低オファーは入れなくてOK）'}</div>}
+      {!offer&&<div className="no-offer"><b>オファーなしで行きましょう！</b>{list>=p10&&<small>利益10％を残すと、値引きできる幅がほとんどありません</small>}</div>}
+      {offer&&choice==='なし'&&<div>Best Offer を「なし」にしたので、オファーなしで出ます</div>}
+      {offer&&choice!=='なし'&&<div>{floor>1
+        ?<>最低オファー <b className="offer-floor">${floor}</b> で自動で入ります。中間値で返しても利益10％を確保できます！</>
+        :'どの金額のオファーでも、中間値で返せば利益10％を確保できます！（最低オファーは入りません）'}</div>}
     </>}
   </>;
 }
@@ -1951,7 +2036,8 @@ const reasonTargets={
   mismatch:{label:'管理番号の食い違い',step:1,target:'number'},
   cost:{label:'原価',step:1,target:'cost'},
   condition:{label:'状態',step:1,target:'condition'},
-  price:{label:'出品価格の書き方',step:1,target:'price'},
+  price:{label:'出品価格',step:1,target:'price'},
+  offer:{label:'Best Offer',step:1,target:'bestOffer'},
   photos:{label:'写真',step:2,target:'photos'},
   waiting:{label:'写真の読み込み待ち',step:2,target:'photos'},
   error:{label:'エラーの写真',step:2,target:'photos'},
@@ -1965,6 +2051,7 @@ const reasonTargets={
   rebuildSpec:{label:'eBayの項目の作り直し',step:6,target:'specTop'},
   buyReview:{label:'AIの行の確かめ',step:6,target:'specTop'},
   specEdit:{label:'直した項目の更新',step:6,target:'specUpdate'},
+  specRequired:{label:'必須の項目',step:6,target:'specTop'},
   duplicate:{label:'項目の重複',step:6,target:'patchSpecs'},
   number:{label:'管理番号',step:1,target:'number'},
 };
@@ -2110,6 +2197,14 @@ function App() {
   const [draftCreatedAt,setDraftCreatedAt]=useState(null);
   const [candidateIds,setCandidateIds]=useState(null);
   const [csvMessage,setCsvMessage]=useState('');
+  const [scheduleAt,setScheduleAt]=useState('');
+  const [policyMade,setPolicyMade]=useState('');
+  // 「確かめる CSV」に入れた品の中身。同じ中身のときだけ「予約の CSV」を作れる（画面を開き直すと消える）。
+  const checkedRows=useRef(new Set());
+  // この版より前に「作成済み」にした腕時計にも、印を付けておく。
+  useEffect(()=>{
+    writeMade(draftList.filter(d=>d.category==='watch'&&d.draftCreatedAt).map(d=>d.draftReady?.revoId??normalizeRevoId(d.revoId??'')),{kind:'created'},true,'');
+  },[]);
   const toastTimer=useRef(null);
   const [apiKeyModalOpen,setApiKeyModalOpen]=useState(false);
   const [apiKeyInput,setApiKeyInput]=useState(localStorage.getItem(API_KEY_STORAGE_KEY) || '');
@@ -2171,6 +2266,7 @@ function App() {
     if(!allowSave(draft,rows)) return false;
     const fresh=readDrafts(),old=fresh.find(d=>d.id===draft.id);
     if(old?.buyPhotos?.length&&old.stockItemId===draft.stockItemId) draft.buyPhotos=old.buyPhotos;
+    if(old?.ebayGrade) draft.ebayGrade=old.ebayGrade;
     draft.savedAt=stamp(old);
     if(!saveOne(draft,fresh)) return false;
     setBuyPhotos(draft.buyPhotos||[]);
@@ -3266,11 +3362,13 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(photos.some(p=>isBuyUrl(p.cloudinaryUrl)||isBuyUrl(p.url))) addReason('buyUrl','仕入れ写真が出品用に入っています。外してください');
     if(specPairs.length&&specBuiltPickAt!==(galleryPick?.picked_at??null)) addReason("rebuildSpec",'ギャラリーの No. を選んだあと、Item Specifics の一覧を作り直していません（『アプリの入力から作る』を押してください）');
     if(galleryPick && titlePickAt!==galleryPick.picked_at) addReason("rebuildTitle",'ギャラリーの No. を選んだあと、タイトルを組み立て直していません（『タイトルを組み立てる』を押してから確定してください）');
+    const room=offerInfo(listPriceUsd,stock.cost);
+    if(bestOffer==='あり'&&room?.p10&&!room.offer) addReason('offer','値引きの余地がないので、Best Offer を「なし」か「未選択」にしてください');
     if(!wMovement) addReason('movement','ムーブメントを選んでください');
     if(!wGender) addReason('gender','性別を選んでください');
     if(!confirmedEbayTitle) addReason("confirmTitle",'タイトルを確定してください');
     if((ebayTitle || finalTitleInput).trim().length>80) addReason("length",'タイトルは80字以内にしてください');
-    if(!readyPhotos.length || readyPhotos.length>24) addReason("photos",'写真は1〜24枚にしてください');
+    if(!readyPhotos.length || readyPhotos.length>MAX_LISTING_PHOTOS) addReason("photos",'写真は1〜'+MAX_LISTING_PHOTOS+'枚にしてください（今 '+readyPhotos.length+'枚）');
     if(photosReading>0) addReason("waiting",'写真を読み込み中です');
     if(photos.some(p=>p.uploading)) addReason("waiting",'写真をアップロード中です');
     if(photos.some(p=>p.error)) addReason("error",'エラーの写真があります');
@@ -3279,7 +3377,12 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(!specPairs.length) addReason("specs",'Item Specifics を入力してください');
     if(editedSpecs.length) addReason('specEdit','直した '+editedSpecs.length+'件が、まだ入っていません。「更新する」を押してください');
     for(const [key,count] of specKeyCounts) if(count>1) addReason("duplicate",'項目名が重複しています：'+key);
-    if(listPriceUsd && !/^\d+(\.\d{1,2})?$/.test(listPriceUsd)) addReason("price",'出品価格は半角数字で小数第2位まで入力してください');
+    if(specPairs.length){
+      const empty=REQUIRED_SPECS.filter(k=>!specPairs.some((p,i)=>p.key===k&&p.value&&!['look','blank'].includes(p.kind)&&!(getSpecAi(p)&&!isSpecChecked(i))));
+      if(empty.length) addReason('specRequired','eBay で必須の項目が空です：'+empty.map(k=>WATCH_ITEM_SPEC_JP[k]).join('・'));
+    }
+    if(!listPriceUsd.trim()) addReason('price','出品価格を入れてください');
+    else if(!/^\d+(\.\d{1,2})?$/.test(listPriceUsd) || !(Number(listPriceUsd)>0)) addReason("price",'出品価格は半角数字で小数第2位まで入力してください');
   }
   const [step,setStep]=useState(1);
   const [pickerOpen,setPickerOpen]=useState(true);
@@ -3415,7 +3518,6 @@ Style: choose from the allowed values only. Never use words from the model name.
         {titleDiffers(wMovement,confirmedEbayTitle,TITLE_MOVEMENTS)&&
           <span style={{color:'var(--red)'}}>ムーブメント（{wMovement}）が、タイトルと違います。作り直してください</span>}
         {beltMissing&&<span>ベルトの長さがまだです</span>}
-        {!listPriceUsd&&<span>出品価格がまだです</span>}
       </div>
     </section>;
   }
@@ -3453,6 +3555,8 @@ Style: choose from the allowed values only. Never use words from the model name.
   });
   const handleReady=()=>{
     if(!isWatch || readyReasons.length) return;
+    const made=madeOf(normalizeRevoId(revoId));
+    if((draftCreatedAt||made)&&!confirm('この管理番号は、'+(made?madeText(made):'もう作成済みです')+'。準備完了に戻すと、eBay の出品が2つになることがあります。続けますか？')) return;
     const id=currentDraftId ?? Date.now();
     const snapshot={at:new Date().toISOString(),...buildReadySnapshot()};
     const draft={...collectDraftState(id),html:snapshot.html,draftReady:snapshot,draftCreatedAt:null};
@@ -3492,8 +3596,78 @@ Style: choose from the allowed values only. Never use words from the model name.
       if(used.has(item.revoId)) csvErrors.push('同じ管理番号が作成済み：'+label);
     }
   }
+  // 出品用の CSV に入れる値。
+  function listingRow(d){
+    const item=d.draftReady,{cost,stored}=candidateCost(d),info=offerInfo(item.listPriceUsd,cost);
+    const offer=!!info?.offer&&d.bestOffer!=='なし';
+    return {d,item,cost,stored,info,offer,minOffer:offer&&info.floor>1?String(info.floor):'',ddp:info?.ddp,
+      grade:ebayGrade(item.cond,d.ebayGrade),sheet:sheetState(item.revoId,d.stockItemId),made:madeOf(item.revoId)};
+  }
+  const rowKey=(row,time)=>buildListingCsv([row],'VerifyAdd',time);
+  const listing=candidateIds?selected.map(listingRow):[];
+  const policyMissing=[...new Set(listing.filter(r=>r.ddp&&!DDP_POLICIES.includes(r.ddp)).map(r=>r.ddp))].sort((a,b)=>a-b);
+  const listingErrors=candidateIds?[...csvErrors]:[];
+  for(const {d,item,cost,info,ddp,sheet} of listing){
+    const label=item.revoId+' '+item.title,values=new Map(item.specRows.map(p=>[p.key,p.value]));
+    if(!item.listPriceUsd||!(Number(item.listPriceUsd)>0)) listingErrors.push('出品価格が空：'+label);
+    if(cost==null) listingErrors.push('原価が分かりません：'+label);
+    if(REQUIRED_SPECS.some(k=>!values.get(k))) listingErrors.push('Brand・Department・Type のどれかが空：'+label);
+    if(item.photos.length>MAX_LISTING_PHOTOS) listingErrors.push('写真が'+MAX_LISTING_PHOTOS+'枚より多い（'+item.photos.length+'枚）：'+label);
+    if(d.bestOffer==='あり'&&info?.p10&&!info.offer) listingErrors.push('Best Offer が「あり」ですが、値引きの余地がありません。その下書きを開いて、左の Best Offer を「なし」か「未選択」にして保存してください：'+label);
+    if(sheet==='sold') listingErrors.push('利益計算シートで売却・返品済みです：'+label);
+    if(sheet==='junk') listingErrors.push('利益計算シートで損切りの商品です：'+label);
+  }
+  if(policyMissing.length&&policyMade!==policyMissing.join()) listingErrors.push('eBay に配送ポリシー「'+policyMissing.map(n=>'US DDP $'+n).join('」「')+'」がありません。作ってから、下の「作った」にチェックしてください');
+  const timeError=scheduleError(scheduleAt);
+  if(candidateIds&&timeError) listingErrors.push(timeError);
+  const startTime=jstTime(scheduleAt);
+  const notChecked=listingErrors.length?[]:listing.filter(r=>!checkedRows.current.has(rowKey(r,startTime)));
+  async function handleListingCsv(action){
+    if(listingErrors.length) return;
+    // ほかのタブで直された・原価や印が変わったものを、古い画面のまま CSV にしない。
+    const marks=rows=>JSON.stringify(rows.map(r=>[rowKey(r,startTime),r.made,r.sheet,r.stored,r.cost,r.d.costManual,r.d.bestOffer,candidateCost(r.d).mismatch]).sort());
+    const others=rows=>JSON.stringify(rows.filter(d=>d.draftCreatedAt).map(d=>d.draftReady?.revoId??d.revoId).sort());
+    function outdated(){
+      const late=scheduleError(scheduleAt);
+      if(late){ alert(late); return true; }
+      const fresh=readDrafts(),latest=candidateIds.map(id=>fresh.find(d=>d.id===id)).filter(d=>d?.draftReady&&!d.draftCreatedAt);
+      if(marks(latest.map(listingRow))===marks(listing)&&others(fresh)===others(draftList)) return false;
+      setDraftList(fresh);
+      setCandidateIds(latest.map(d=>d.id));
+      alert('下書き・原価・印のどれかが変わりました。候補を確認してください');
+      return true;
+    }
+    if(outdated()) return;
+    const when=jstLabel(startTime),digits=ms=>jstStamp(ms).replace(/[-:]/g,'').replace('T','_');
+    // 開始の日時と、作った時刻（同じ名前が2つにならないように秒まで）。
+    const stamp=digits(startTime)+'_made'+digits(Date.now()).slice(4)+String(new Date().getSeconds()).padStart(2,'0');
+    if(action==='VerifyAdd'){
+      downloadCsv('ebay_check_'+stamp+'.csv',buildListingCsv(listing,action,startTime));
+      for(const row of listing) checkedRows.current.add(rowKey(row,startTime));
+      setCsvMessage('確かめる CSV を作りました（'+listing.length+'品・出品されません）。Seller Hub の Reports → Uploads で上げて、エラーがなければ「② 予約の CSV」を押してください');
+      return;
+    }
+    if(notChecked.length) return;
+    const again=listing.filter(r=>r.made),listed=listing.filter(r=>r.sheet==='listed'),tentative=listing.filter(r=>r.stored);
+    const names=rows=>rows.map(r=>r.item.revoId).join('・');
+    if(!confirm(listing.length+'品を、日本時間 '+when+' に出品します。\n「① 確かめる CSV」の結果に、エラーがないのを確かめましたか？'
+      +(tentative.length?'\n\n原価が仮です（送料などがまだかもしれません）：'+names(tentative):''))) return;
+    if((again.length||listed.length)&&!confirm('【注意】出品が2つになるかもしれません。'
+      +(again.length?again.map(r=>'\n'+r.item.revoId+'：'+madeText(r.made)).join(''):'')
+      +(listed.length?'\n利益計算シートで出品中です：'+names(listed):'')
+      +'\n前の出品・予約がないのを確かめましたか？')) return;
+    // 聞いている間にほかのタブで直された分が届くのを待ってから、もう一度照らす。
+    await new Promise(done=>setTimeout(done,150));
+    if(outdated()) return;
+    if(!writeMade(listing.map(r=>r.item.revoId),{kind:'schedule',start:startTime})) return;
+    downloadCsv('ebay_schedule_'+stamp+'.csv',buildListingCsv(listing,action,startTime));
+    setCsvMessage('予約の CSV を作りました（'+listing.length+'品）。'+when+' より前に、Seller Hub の Reports → Uploads で1回だけ上げてください。Listings → Scheduled で目で見てから「作成済みにする」を押してください');
+    refreshStock();
+  }
   const handleCsv=()=>{
     if(csvErrors.length) return;
+    const again=items.filter(item=>madeOf(item.revoId));
+    if(again.length&&!confirm('前に CSV を作った品があります。両方を出品すると2つになります。続けますか？'+again.map(item=>'\n'+item.revoId+'：'+madeText(madeOf(item.revoId))).join(''))) return;
     const fresh=readDrafts();
     const signature=rows=>JSON.stringify([
       candidateIds.map(id=>{
@@ -3507,27 +3681,30 @@ Style: choose from the allowed values only. Never use words from the model name.
       setCandidateIds(candidateIds.filter(id=>fresh.some(d=>d.id===id&&d.draftReady&&!d.draftCreatedAt)));
       return alert('下書きが変わりました。候補を確認してください');
     }
+    if(!writeMade(items.map(item=>item.revoId),{kind:'draft'},true)) return;
     downloadDraftCsv(items);
     setCsvMessage('CSV を作りました（'+items.length+'品）。Seller Hub の Reports → Uploads で上げてください。上げたら、下書きの一覧で確かめてから『作成済みにする』を押してください');
   };
-  const updateDraftFlags=(ids,patch)=>{
+  const updateDraftFlags=(ids,patch,keep=false)=>{
     const rows=readDrafts();
     const next=rows.map(d=>ids.includes(d.id)?{...d,...patch,savedAt:stamp(d)}:d);
-    if(!writeDrafts(next)) return;
+    if(!writeDrafts(next)) return false;
     if(ids.includes(currentDraftId)){
       const current=next.find(d=>d.id===currentDraftId);
       if(current){
-        trackPatch(rows.find(d=>d.id===currentDraftId),current,patch);
+        trackPatch(rows.find(d=>d.id===currentDraftId),current,keep?{}:patch);
         if('draftReady' in patch) setDraftReady(patch.draftReady);
         if('draftCreatedAt' in patch) setDraftCreatedAt(patch.draftCreatedAt);
       }
     }
-    setCandidateIds(prev=>prev?.filter(id=>!ids.includes(id)));
+    if(!keep) setCandidateIds(prev=>prev?.filter(id=>!ids.includes(id)));
     setCsvMessage('');
+    return true;
   };
   const markCreated=ids=>{
-    if(confirm('eBay の下書きの一覧で、この管理番号の下書きがあるのを確かめましたか？')){
-      updateDraftFlags(ids,{draftCreatedAt:new Date().toISOString()});
+    if(confirm('eBay の下書き（Drafts）・予約（Scheduled）・出品中（Active）のどれかの一覧で、この管理番号があるのを確かめましたか？')){
+      const made=draftList.filter(d=>ids.includes(d.id)).map(d=>d.draftReady?.revoId??d.revoId);
+      if(writeMade(made,{kind:'created'},true,'作成済みにしていません')) updateDraftFlags(ids,{draftCreatedAt:new Date().toISOString()});
     }
   };
 
@@ -4097,7 +4274,7 @@ Style: choose from the allowed values only. Never use words from the model name.
             setDraftList(fresh);
             setCandidateIds(fresh.filter(d=>d.category==='watch'&&d.draftReady&&!d.draftCreatedAt).map(d=>d.id));
             setCsvMessage('');
-          }}>下書き候補（{candidates.length}）</button>
+          }}>出品の候補（{candidates.length}）</button>
           <button className="hbtn" onClick={startFresh} title="クリア">新しく始める</button>
               <button className={`tbtn ${isWatch?'on':''}`} style={{fontSize:14,padding:11}} onClick={()=>setCategory('watch')}>腕時計</button>
               <button className={`tbtn ${!isWatch?'on':''}`} style={{fontSize:14,padding:11}} onClick={()=>setCategory('camera')}>カメラ</button>
@@ -4109,31 +4286,35 @@ Style: choose from the allowed values only. Never use words from the model name.
         <div className="draft-overlay">
           <div className="draft-modal" style={{width:'min(1250px,100%)',padding:18,gap:12,fontSize:13}}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-              <strong>下書き候補（{items.length}品選択中）</strong>
+              <strong>出品の候補（{items.length}品選択中）</strong>
               <button className="btn bsm" onClick={()=>setCandidateIds(null)}>閉じる</button>
             </div>
             <div style={{overflow:'auto'}}>
-              <b>{['Excellent','Fair'].map(g=>g+' を選ぶ品 '+items.filter(s=>watchCondition(s.cond).grade===g).length).join('／')}</b>
-              <p>Exc+5 でもほぼ無傷なら、eBay で Excellent に直す<br/>Brand など必須の項目が空の品は、eBay で入れる</p>
+              {hasChanges()&&<div className="warning">今開いている下書きに、保存していない直しがあります。CSV には入りません（閉じて「保存」か「作成準備完了にする」を押す）</div>}
               <table className="candidate-table">
-                <thead><tr>{['選択','写真','タイトル／管理番号','状態 → CSV／Seller Hub 一括編集','枚数','価格','US DDP／受ける線／想定利益','準備完了日時','操作'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+                <thead><tr>{['選択','写真','タイトル／管理番号','状態 → eBay','枚数','価格','配送ポリシー／オファー／想定利益','準備完了日時','操作'].map(h=><th key={h}>{h}</th>)}</tr></thead>
                 <tbody>{candidates.map(d=>{
                   const {id,draftReady:s}=d;
-                  const {cost,mismatch}=candidateCost(d);
-                  const info=offerInfo(s.listPriceUsd,cost);
-                  const c=watchCondition(s.cond);
+                  const {mismatch}=candidateCost(d);
+                  const {cost,stored,info,offer,minOffer,ddp,grade,sheet,made}=listingRow(d);
                   return <tr key={id}>
                     <td><input type="checkbox" aria-label={s.revoId} checked={candidateIds.includes(id)} onChange={e=>{
                       setCandidateIds(e.target.checked?[...candidateIds,id]:candidateIds.filter(x=>x!==id));
                       setCsvMessage('');
                     }}/></td>
                     <td><img width="56" height="56" style={{objectFit:'cover'}} src={s.photos[0]} alt=""/></td>
-                    <td>{s.title}<br/><b>{s.revoId}</b>{mismatch&&<div style={{color:'var(--red)'}}>{mismatch}</div>}</td>
-                    <td>{s.cond} → {c.csv || '空'}<br/>{c.edit}</td>
+                    <td>{s.title}<br/><b>{s.revoId}</b>{mismatch&&<div style={{color:'var(--red)'}}>{mismatch}</div>}
+                      {made&&<div className="mark">{madeText(made)}</div>}
+                      {sheet==='listed'&&<div className="mark">シートで出品中</div>}</td>
+                    <td>{s.cond} →{' '}{s.cond==='Exc+5'?<select aria-label={s.revoId+' の eBay の状態'} value={grade}
+                      onChange={e=>updateDraftFlags([id],{ebayGrade:e.target.value==='Excellent'?'Excellent':null},true)}>
+                      <option value="Good">Good</option><option value="Excellent">Excellent（ほぼ無傷）</option>
+                    </select>:grade==='Parts'?'For parts':grade}</td>
                     <td>{s.photos.length}</td><td>{s.listPriceUsd?'$'+s.listPriceUsd:'—'}</td>
-                    <td>{info?<div style={{whiteSpace:'normal'}}>US DDP ${info.ddp}{cost!=null&&<>
-                      <div>受ける線 {info.floor>=info.list?'なし':'$'+info.floor}</div>
+                    <td>{info?<div style={{whiteSpace:'normal'}}>US DDP ${ddp}{cost!=null&&<>
+                      <div>{offer?minOffer?'最低オファー $'+minOffer:'オファーあり（最低なし）':'オファーなし'}</div>
                       <div>想定利益 <Profit usd={info.list} cost={cost}/></div>
+                      {stored&&<div className="mark">原価は仮</div>}
                     </>}</div>:'—'}</td>
                     <td>{new Date(s.at).toLocaleString('ja-JP')}</td>
                     <td><button className="btn bblu bsm" onClick={()=>markCreated([id])}>作成済みにする</button>
@@ -4141,17 +4322,32 @@ Style: choose from the allowed values only. Never use words from the model name.
                   </tr>;
                 })}</tbody>
               </table>
-              {csvErrors.map((msg,i)=><div key={i} style={{color:'var(--red)'}}>{msg}</div>)}
-              <div style={{display:'flex',gap:10,margin:'12px 0',flexWrap:'wrap'}}>
-                <button className="btn bprim" disabled={!!csvErrors.length} onClick={handleCsv}>下書き依頼（CSV を作る）</button>
-                <button className="btn bblu" disabled={!items.length} onClick={()=>markCreated(selected.map(d=>d.id))}>チェックした品を作成済みにする</button>
-              </div>
-              {csvMessage&&<p role="status">{csvMessage}</p>}
+              <section className="listing-csv">
+                <div className="row"><label htmlFor="scheduleAt"><b>出品を始める日時（日本時間）</b></label>
+                  <input id="scheduleAt" type="datetime-local" value={scheduleAt} onChange={e=>{setScheduleAt(e.target.value);setCsvMessage('');}}/>
+                  {!timeError&&<b>{jstLabel(startTime)} に始まります（これより前に上げる）</b>}</div>
+                {policyMissing.length>0&&<label><input type="checkbox" checked={policyMade===policyMissing.join()} onChange={e=>setPolicyMade(e.target.checked?policyMissing.join():'')}/> eBay に配送ポリシー「{policyMissing.map(n=>'US DDP $'+n).join('」「')}」を作った</label>}
+                {listingErrors.map((msg,i)=><div key={i} style={{color:'var(--red)'}}>{msg}</div>)}
+                <div className="row">
+                  <button className="btn bprim" disabled={!!listingErrors.length} onClick={()=>handleListingCsv('VerifyAdd')}>① 確かめる CSV（出品されない）</button>
+                  <button className="btn bprim" disabled={!!listingErrors.length||!!notChecked.length} onClick={()=>handleListingCsv('Add')}>② 予約の CSV（出品になる）</button>
+                  {!listingErrors.length&&notChecked.length>0&&<span>先に①を作って、eBay で確かめる（中身や日時を変えたら、もう一度①から）</span>}
+                </div>
+                {csvMessage&&<p role="status">{csvMessage}</p>}
+                <div className="row"><button className="btn bblu" disabled={!items.length} onClick={()=>markCreated(selected.map(d=>d.id))}>チェックした品を作成済みにする</button></div>
+              </section>
+              <details style={{margin:'12px 0'}}><summary>予備：下書きの CSV（今までの形）</summary>
+                <p>状態の Excellent・Fair、ポリシー、最低オファー、発送元、ストアカテゴリーは入りません。eBay の一括編集で入れます</p>
+                {csvErrors.map((msg,i)=><div key={i} style={{color:'var(--red)'}}>{msg}</div>)}
+                <button className="btn bblu" disabled={!!csvErrors.length} onClick={handleCsv}>下書き依頼（CSV を作る）</button>
+              </details>
               <div >
                 <b>作成済み（最新20件）</b>
                 {recentCreated.map(d=><div key={d.id} style={{marginTop:8}}>
                   {new Date(d.draftCreatedAt).toLocaleString('ja-JP')}　{d.draftReady?.revoId ?? d.revoId}　{d.draftReady?.title ?? d.ebayTitle}　
-                  <button className="btn bsm" onClick={()=>updateDraftFlags([d.id],{draftCreatedAt:null})}>作成済みを外す</button>
+                  <button className="btn bsm" onClick={()=>{
+                    if(confirm('作成済みを外すと候補に戻り、もう一度出品すると2つになります。eBay にこの管理番号の出品・予約・下書きがないのを確かめましたか？')&&writeMade([d.draftReady?.revoId??d.revoId],{kind:'created'},true,'作成済みを外していません')) updateDraftFlags([d.id],{draftCreatedAt:null});
+                  }}>作成済みを外す</button>
                 </div>)}
               </div>
             </div>
@@ -4439,10 +4635,10 @@ Style: choose from the allowed values only. Never use words from the model name.
                 {priceRec&&<PriceButtons rec={priceRec} cond={cond} choice={priceChoice} edited={priceEdited} cost={stock.cost}
                   onChoose={(choice,usd)=>{setPriceChoice(choice);setPriceEdited(false);setListPriceUsd(String(usd));}}/>}
               <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,165px),1fr))',alignItems:'end',gap:8}}>
-              <label className="input-label">出品価格（ドル・任意）<input id="price" autoComplete="off" type="text" inputMode="decimal" value={listPriceUsd} onChange={e=>{setListPriceUsd(e.target.value);setPriceEdited(true);setPriceChoice(null);}}/></label>
+              <label className="input-label">出品価格（ドル）<input id="price" autoComplete="off" type="text" inputMode="decimal" value={listPriceUsd} onChange={e=>{setListPriceUsd(e.target.value);setPriceEdited(true);setPriceChoice(null);}}/></label>
               <label className="input-label">管理番号（オークレボ）<input id="number" autoComplete="off" type="text" value={revoId} onChange={e=>setRevoId(e.target.value)} onBlur={()=>setRevoId(normalizeRevoId(revoId))}/></label>
-              <label className="input-label">Best Offer<select style={{display:"block",width:"100%"}} value={bestOffer} onChange={e=>setBestOffer(e.target.value)}>
-                  <option value="">未選択</option><option>あり</option><option>なし</option>
+              <label className="input-label">Best Offer<select id="bestOffer" style={{display:"block",width:"100%"}} value={bestOffer} onChange={e=>setBestOffer(e.target.value)}>
+                  <option value="">未選択（自動で決める）</option><option>あり</option><option>なし</option>
                 </select></label>
               </div>
               {stock.mismatch&&<div className="warning">{stock.mismatch}</div>}
@@ -4451,7 +4647,7 @@ Style: choose from the allowed values only. Never use words from the model name.
                 {stock.stored&&<div>原価は仮（送料などがまだ入っていないことがあります）</div>}
                 {stock.mismatch?<b>原価不明</b>:stock.manual?<label>原価（円・手入力）<input id="cost" autoComplete="off" type="text" inputMode="numeric" value={costManual} onChange={e=>setCostManual(e.target.value)}/></label>
                   :<b>原価 {stock.cost.toLocaleString('ja-JP')}円（ebay-calc）</b>}
-                <OfferDetails info={offerInfo(listPriceUsd,stock.cost)} cost={stock.cost}/>
+                <OfferDetails info={offerInfo(listPriceUsd,stock.cost)} cost={stock.cost} choice={bestOffer}/>
               </div>
             <Fold name="brand" label="ブランド・型番を手で直す" {...foldProps}>
               <div className="input-label">ブランド</div><input id="brandInput" autoComplete="off" type="text" value={brand} onChange={e=>setBrand(e.target.value)} placeholder="RADO / SEIKO / Longines ..." />
