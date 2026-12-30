@@ -3801,7 +3801,21 @@ Country of Origin: one value only, and only from text you can actually read on t
     setCandidateIds(match?candidates.filter(d=>match(madeOf(d.draftReady.revoId),sheetState(d.draftReady.revoId,d.stockItemId))).map(d=>d.id):[]);
     setCsvMessage('');
   }
-  const hasScheduled=!!candidateIds&&candidates.some(d=>madeOf(d.draftReady.revoId)?.kind==='schedule');
+  // 「全部選択」で選ぶのは、CSV を作った印も、シートで出品中・売却などの印もない品だけ。
+  const unmarked=(made,sheet)=>!made&&!sheet;
+  const skipped=candidateIds?candidates.filter(d=>!unmarked(madeOf(d.draftReady.revoId),sheetState(d.draftReady.revoId,d.stockItemId))).length:0;
+  const scheduledIn=rows=>rows.filter(d=>d.category==='watch'&&d.draftReady&&!d.draftCreatedAt&&madeOf(d.draftReady.revoId)?.kind==='schedule');
+  const scheduled=candidateIds?scheduledIn(draftList):[];
+  function markScheduled(){
+    const rows=readDrafts(),fresh=scheduledIn(rows),names=list=>JSON.stringify(list.map(d=>[d.id,d.draftReady.revoId]).sort());
+    if(names(fresh)!==names(scheduled)){
+      setDraftList(rows);
+      return alert('下書きが変わりました。候補を確認してください');
+    }
+    const nos=candidates.map(d=>d.draftReady.revoId),twice=fresh.map(d=>d.draftReady.revoId).find(no=>nos.filter(x=>x===no).length>1);
+    if(twice) return alert('管理番号 '+twice+' の品が2つあります。どちらを予約したか見て、1本ずつ「作成済みにする」を押してください');
+    markCreated(fresh.map(d=>d.id));
+  }
   // まだ準備完了でない時計。もう eBay に入れたもの・シートで終わったものは出さない。
   const waitingDrafts=candidateIds?draftList.filter(d=>d.category==='watch'&&!d.draftReady&&!d.draftCreatedAt):[];
   const listed=new Set(candidates.map(d=>d.draftReady.revoId));
@@ -3829,8 +3843,8 @@ Country of Origin: one value only, and only from text you can actually read on t
     return true;
   };
   const markCreated=ids=>{
-    if(confirm('eBay の下書き（Drafts）・予約（Scheduled）・出品中（Active）のどれかの一覧で、この管理番号があるのを確かめましたか？')){
-      const made=draftList.filter(d=>ids.includes(d.id)).map(d=>d.draftReady?.revoId??d.revoId);
+    const made=draftList.filter(d=>ids.includes(d.id)).map(d=>d.draftReady?.revoId??d.revoId);
+    if(confirm((made.length>1?made.length+'本を作成済みにします：\n'+made.join('・')+'\n\n':'')+'eBay の下書き（Drafts）・予約（Scheduled）・出品中（Active）のどれかの一覧で、'+(made.length>1?'この管理番号が全部':'この管理番号が')+'あるのを確かめましたか？')){
       if(writeMade(made,{kind:'created'},true,'作成済みにしていません')) updateDraftFlags(ids,{draftCreatedAt:new Date().toISOString()});
     }
   };
@@ -4446,9 +4460,13 @@ Country of Origin: one value only, and only from text you can actually read on t
             <div style={{overflow:'auto'}}>
               {hasChanges()&&<div className="warning">今開いている下書きに、保存していない直しがあります。CSV には入りません（閉じて「保存」か「作成準備完了にする」を押す）</div>}
               <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
-                <button className="btn bblu bsm" onClick={()=>pickCandidates((made,sheet)=>!made&&!sheet)}>全部選択</button>
+                <button className="btn bblu bsm" onClick={()=>pickCandidates(unmarked)}>全部選択</button>
                 <button className="btn bsm" onClick={()=>pickCandidates(null)}>全部解除</button>
-                {hasScheduled&&<button className="btn bsm" onClick={()=>pickCandidates(made=>made?.kind==='schedule')}>予約の CSV を作った品を選ぶ</button>}
+                {scheduled.length>0&&<>
+                  <button className="btn bsm" onClick={()=>pickCandidates(made=>made?.kind==='schedule')}>予約の CSV を作った品を選ぶ</button>
+                  <button className="btn bsm" onClick={markScheduled}>予約の CSV を作った品を全部、作成済みにする（{scheduled.length}本）</button>
+                </>}
+                {skipped>0&&<span className="note" style={{alignSelf:'center'}}>「全部選択」は、印のある品 {skipped}本を選びません（理由は、それぞれの行に赤い字で出ています）</span>}
               </div>
               <table className="candidate-table">
                 <thead><tr>{['選択','写真','タイトル／管理番号','状態 → eBay','枚数','価格','配送ポリシー／オファー／想定利益','準備完了日時','操作'].map(h=><th key={h}>{h}</th>)}</tr></thead>
