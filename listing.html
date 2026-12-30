@@ -397,7 +397,7 @@ const checkPhotoFillAnswer = (answer,fields,decoration) => Object.fromEntries(fi
   ));
   if(candidates.includes(undefined)) return [];
   const unique=[...new Set(candidates)];
-  if(unique.length>2) return [];
+  if(unique.length>(field===COUNTRY?1:2)) return [];
   if(field==='Indices' && (
     (unique.includes('Diamond Markers') && decoration!=='Diamonds') ||
     (unique.includes('Gemstone Markers') && decoration!=='Stones')
@@ -451,7 +451,7 @@ function SpecInput({pair,index,value,onChange,onEnter,disabled}){
   const candidates=Object.hasOwn(PHOTO_FILL_ALLOWED,pair.key)?PHOTO_FILL_ALLOWED[pair.key]:null,list='spec-list-'+index;
   return <>
     <input {...shared} type="text" autoComplete="off" list={candidates?list:undefined}
-      placeholder={pair.kind==='look'?['Brand','Department'].includes(pair.key)?'入れてください（必須）':'空でもOK（分かれば入れる）':'空'}
+      placeholder={pair.key===COUNTRY?'空（時計の SWISS MADE などを見て入れる）':pair.kind==='look'?['Brand','Department'].includes(pair.key)?'入れてください（必須）':'空でもOK（分かれば入れる）':'空'}
       onKeyDown={e=>{ if(e.key==='Enter'&&!e.nativeEvent.isComposing) onEnter(); }}/>
     {candidates&&<datalist id={list}>{candidates.map(c=><option key={c} value={c}/>)}</datalist>}
   </>;
@@ -472,9 +472,12 @@ function emptySpecs({specPasteText,specAi,specChecked}){
   return {
     ai:names(pairs.filter(({key,value,kind},i)=>kind==='ok'&&counts.get(key)===1&&
       Object.hasOwn(specAi||{},key)&&specAi[key]?.value===value&&specChecked?.[i]!==true)),
-    look:names(getPhotoFillRows(pairs,text.split(/\r?\n/),counts))
+    look:names(getPhotoFillRows(pairs,text.split(/\r?\n/),counts)),
+    country:/^(n\/?a\.?|unknown)?$/i.test(countryValue(pairs))
   };
 }
+const COUNTRY_EMPTY='原産国が空です。空だと、アメリカの人が買えないことや、eBay が違う国を出すことがあります';
+const countryValue=pairs=>pairs.find(p=>p.key===COUNTRY)?.value ?? '';
 // 写真を並べ替えた・外したとき、AI の答えの「○枚目」を新しい番号にする。before・after は写真の id の順。
 function renumberNotes(ai,before,after){
   const digits=t=>Number(t.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)));
@@ -549,7 +552,7 @@ const WATCH_ITEM_SPEC_JP = {
   'Watch Shape':'時計の形',
   'Number of Jewels':'石数',
   'Band/Strap':'ベルトの種類（ブレス・革など）',
-  'Country of Origin':'製造国',
+  'Country of Origin':'原産国（製造国）',
   'Dial Pattern':'文字盤の模様',
   'Caseback':'裏ぶたの種類',
   'Bezel Type':'ベゼルの種類',
@@ -652,6 +655,9 @@ function parseEbayDraftUrl(text) {
 
 const PHOTO_FILL_MODEL = 'claude-sonnet-5-5';
 const PHOTO_FILL_MAX_PHOTOS = 20;
+const COUNTRY='Country of Origin';
+// 原産国の字は小さいので、正面（4・5枚目）と裏ぶた（11枚目）は、真ん中を切り出した写真も送る。
+const COUNTRY_CLOSEUPS=[4,5,11];
 const PHOTO_FILL_ALLOWED = {
   'Case Material': ['Stainless Steel','Gold Plated','Titanium','Ceramic'],
   'Dial Color': ['Beige','Black','Blue','Bronze','Brown','Champagne','Clear','Cream','Gold','Gray','Green','Ivory','Multicolor','Orange','Pink','Purple','Red','Rose','Salmon','Silver','Taupe','White','Yellow'],
@@ -661,6 +667,7 @@ const PHOTO_FILL_ALLOWED = {
   'Band Material': ['Leather','Rubber','Silicone','Nylon','Fabric','Canvas'],
   'Indices': ['Arabic Numerals','Arrow Markers','Baton Indexes','Breguet Numerals','Dagger/Dauphine Indexes','Diamond Markers','Dot Indexes','Gemstone Markers','No Hour Marks','Roman Numerals','Round Indexes','Square Indexes','Stick Indexes'],
   'Style': ['Casual','Classic','Dress/Formal','Driver','Formal','Luxury','Military','Pilot/Aviator','Skeleton','Sport','Travel'],
+  [COUNTRY]: ['Switzerland','Japan'],
 };
 const LISTING_DRAFTS_STORAGE_KEY = 'listing_drafts';
 const ITEM_SPEC_FIELDS = {
@@ -3143,6 +3150,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
       ['Max Wrist Size',maxWrist==='Free'?'':maxWrist],
       ['Unit Quantity','1'],
       ['Unit Type','Unit'],
+      [COUNTRY,look],
     ].filter(([,value])=>value).map(([key,value])=>`${key}: ${value}`).join('\n');
   };
 
@@ -3167,10 +3175,12 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
 
   const specPairs=parseSpecPairs(specPasteText);
   const specKeyCounts=countSpecKeys(specPairs);
-  const photoFillRows=getPhotoFillRows(
-    parseSpecPairsWithLines(specPasteText),specPasteText.split(/\r?\n/),specKeyCounts
-  );
   const usingBuy=!photos.length&&buyPhotos.length>0;
+  // 仕入れ写真は小さいので、原産国は聞かない（オークレボの写真で埋める）。
+  const fillable=rows=>usingBuy?rows.filter(({key})=>key!==COUNTRY):rows;
+  const photoFillRows=fillable(getPhotoFillRows(
+    parseSpecPairsWithLines(specPasteText),specPasteText.split(/\r?\n/),specKeyCounts
+  ));
   const reviewDisabledReason=photoFillBusy?'AIの回答を待っています'
     : photosReading>0||photos.some(p=>p.uploading)?'写真の読み込み・アップロードが終わるまで待ってください'
     : !photos.some(p=>p.cloudinaryUrl&&!p.error)?'写真がありません（左の「2 写真」に入れる）':'';
@@ -3204,7 +3214,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     const parts=specPasteText.split(/(\r?\n)/),keys=new Set(editedSpecs.map(p=>p.key));
     for(const {key,lineIndex} of parseSpecPairsWithLines(specPasteText)){
       if(!keys.has(key)) continue;
-      const typed=specEdits[key].replace(/`{3,}/g,'').trim(),value=/^n\/?a\.?$/i.test(typed)?'':typed;
+      const typed=specEdits[key].replace(/`{3,}/g,'').trim(),value=/^n\/?a\.?$/i.test(typed)||(key===COUNTRY&&/^unknown$/i.test(typed))?'':typed;
       parts[lineIndex*2]=key+': '+(key==='Case Size'&&/^\d+(\.\d+)?$/.test(value)?value+' mm':value);
     }
     editSpecText(parts.join(''));
@@ -3215,11 +3225,13 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
   const photoFillDisabledReason=photoFillBusy ? 'AIの回答を待っています'
     : usingBuy&&buyJob?.running ? '仕入れ写真の取り込みが終わるまで待ってください'
     : editedSpecs.length ? '先に「更新する」を押してください'
-    : !photoFillRows.length ? '埋められるオレンジの行がありません'
+    : !photoFillRows.length ? usingBuy&&countryValue(specPairs)===WATCH_SPEC_LOOK_VALUE ? '原産国は、オークレボの写真を入れてから埋めます' : '埋められるオレンジの行がありません'
     : photosReading>0 || photos.some(photo=>photo.uploading) ? '写真の読み込み・アップロードが終わるまで待ってください'
     : !usingBuy&&!photos.some(photo=>photo.cloudinaryUrl && !photo.error) ? '写真がありません（左の「2 写真」に入れる）'
     : '';
-  const remainingLook=specPairs.filter(p=>p.kind==='look'&&!PHOTO_FILL_KEEP_LOOK.includes(p.key)).length;
+  const remainingLook=specPairs.filter(p=>p.kind==='look'&&p.key!==COUNTRY&&!PHOTO_FILL_KEEP_LOOK.includes(p.key)).length;
+  const countryLook=countryValue(specPairs)===WATCH_SPEC_LOOK_VALUE;
+  const countryEmpty=countryLook||emptySpecs({specPasteText}).country;
   const pendingAi=aiIndices.filter(i=>!isSpecChecked(i));
   const remainingAi=pendingAi.length;
   const nextSpecIndex=pendingAi[0];
@@ -3250,6 +3262,12 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
             '/image/upload/','/image/upload/c_limit,w_1568,h_1568,f_jpg/'
           )}},
         ]);
+      if(fields.includes(COUNTRY)) for(const {photo,number} of sentPhotos){
+        if(!COUNTRY_CLOSEUPS.includes(number)||isBuyUrl(photo.cloudinaryUrl)) continue;
+        content.push({type:'text',text:`Photo ${number} (close-up of the center)`},{type:'image',source:{type:'url',url:photo.cloudinaryUrl.replace(
+          '/image/upload/','/image/upload/c_crop,g_center,w_0.5,h_0.75/c_limit,w_1200,h_1200,f_jpg/'
+        )}});
+      }
       const failedPhotos=photos.filter(photo=>photo.error).length;
       content.push({type:'text',text:[
         'Requested fields and allowed values:',
@@ -3267,7 +3285,7 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
         },
         body:JSON.stringify({
           model:PHOTO_FILL_MODEL,
-          max_tokens:2000,
+          max_tokens:8000,
           system:`You fill eBay wristwatch Item Specifics from product photos only. Rules:
 Decide colors, band material, indices and style ONLY from what you can clearly see in the photos. Do not use knowledge of the brand, model or reference number. Do not guess from the title.
 For each requested field, choose only from that field's allowed values, spelled exactly as given. You may give up to 2 values joined by ", " only when 2 values are clearly visible.
@@ -3276,6 +3294,13 @@ Band Material: answer only if the band is clearly leather, rubber, silicone, nyl
 Indices: use "Diamond Markers" or "Gemstone Markers" only when the hour markers themselves are clearly stones and the user input says so (see below). Stones on the bezel do not count.
 Case Material: answer only from engraved or printed text you can actually read in the photos. "STAINLESS STEEL" or "ALL STAINLESS STEEL" on a silver-colored case means Stainless Steel. If the text describes only the back (for example "STAINLESS STEEL BACK"), or the case is gold-colored and no text says how the case is made, return "". "GOLD PLATED" means Gold Plated. Never answer from the look of the metal.
 Style: choose from the allowed values only. Never use words from the model name.
+Country of Origin: one value only, and only from text you can actually read on the watch itself. Never answer from the brand, the logo or the look of the watch.
+- Read the dial first, usually the tiny text at the bottom edge near 6 o'clock. "SWISS MADE", "SWISS", "T SWISS T" or "T SWISS MADE T" on the dial means Switzerland. "MADE IN JAPAN" or "JAPAN MADE" on the dial means Japan.
+- Only if the dial shows no country text, you may use the case back, and only when it says "SWISS MADE" or "MADE IN JAPAN" without the word CASE.
+- Ignore text about the case only ("CASE MADE IN ..."). It is not the origin of the watch.
+- Return "" if the only text is "JAPAN" or a movement text ("JAPAN MOVT", "MOVT JAPAN", "SWISS MOVT"), if the dial, case back and movement name different countries, or if you cannot read it.
+- Ignore any country on the strap, buckle, box, tag or booklet.
+- In "note", quote the text and where it is, for example "4枚目：文字盤の下に SWISS MADE".
 "note": a very short reason in Japanese with the photo number shown before each photo, for example "1枚目：黒い文字盤". At most 30 characters. Return ONLY one JSON object, no markdown, in this form: {"<field>": {"value": "<value or empty>", "note": "<Japanese reason or empty>"}, ...}`,
           messages:[{role:'user',content}],
         }),
@@ -3303,9 +3328,9 @@ Style: choose from the allowed values only. Never use words from the model name.
       }
       const checkedAnswer=checkPhotoFillAnswer(answer,fields,decoration);
       const latestPairs=parseSpecPairsWithLines(latest.specPasteText);
-      const latestRows=getPhotoFillRows(
+      const latestRows=fillable(getPhotoFillRows(
         latestPairs,latest.specPasteText.split(/\r?\n/),countSpecKeys(latestPairs)
-      );
+      ));
       const parts=latest.specPasteText.split(/(\r?\n)/);
       const nextAi={...latest.specAi},nextChecked={...latest.specChecked};
       if(review){
@@ -3342,13 +3367,13 @@ Style: choose from the allowed values only. Never use words from the model name.
         latestPairs.forEach(({key},i)=>{
           if(!Object.hasOwn(applied,key)) return;
           delete nextChecked[i];
-          if(autoOk) nextChecked[i]=true;
+          if(autoOk&&key!==COUNTRY) nextChecked[i]=true;
         });
         setSpecChecked(nextChecked);
       }
       if(filled||review) setSpecAi({...nextAi,...applied});
       let message=`AIが ${filled}件埋めました`;
-      if(autoOk) message+='（自動でOKにしました）';
+      if(autoOk) message+=Object.hasOwn(applied,COUNTRY)?(filled>1?'（原産国のほかは、自動でOKにしました。原産国は':'（原産国は')+'見比べてOKを押してください）':'（自動でOKにしました）';
       if(usingBuy) message='仕入れ写真'+(content.filter(p=>p.type==='image').length)+'枚で、AIが'+filled+'件埋めました'+(filled?'。写真と見比べて、合っていたら「AIの行をまとめてOK」を押してください':'')
         +(latestRows.length>filled?'（AIが分からなかった '+(latestRows.length-filled)+'件は、オークレボの写真を入れてから「写真から埋める」を押すと、その行だけ埋めます）':'');
       if(blankRows.length) message+=`（答えが出なかった・写真で決められない ${blankRows.length}件は空欄にしました）`;
@@ -3637,10 +3662,11 @@ Style: choose from the allowed values only. Never use words from the model name.
     const made=madeOf(normalizeRevoId(revoId));
     if((draftCreatedAt||made)&&!confirm('この管理番号は、'+(made?madeText(made):'もう作成済みです')+'。準備完了に戻すと、eBay の出品が2つになることがあります。続けますか？')) return;
     const empty=emptySpecs({specPasteText,specAi,specChecked});
-    if((empty.ai.length||empty.look.length)&&!confirm('eBayの項目に、空で入るものがあります。\n'
+    if((empty.ai.length||empty.look.length||empty.country)&&!confirm('eBayの項目に、空で入るものがあります。\n'
       +(empty.ai.length?'\nまだOKにしていない AIの行 '+empty.ai.length+'件：'+empty.ai.join('・'):'')
       +(empty.look.length?'\nまだ「写真から埋める」をしていない行 '+empty.look.length+'件：'+empty.look.join('・'):'')
-      +'\n\n空のまま準備完了にしますか？\n（入れるときは「キャンセル」→ 右の'+[empty.look.length&&'「写真から埋める」',empty.ai.length&&'「AIの行をまとめてOK」'].filter(Boolean).join('と')+'）')) return;
+      +(empty.country?'\n'+COUNTRY_EMPTY:'')
+      +'\n\n空のまま準備完了にしますか？\n（入れるときは「キャンセル」→ 右の'+[empty.look.length&&'「写真から埋める」',empty.ai.length&&'「AIの行をまとめてOK」',empty.country&&(specPairs.some(p=>p.key===COUNTRY)?'「原産国」の欄':'「一覧を文字で直す」に Country of Origin: Switzerland のような1行')].filter(Boolean).join('と')+'）')) return;
     const id=currentDraftId ?? Date.now();
     const snapshot={at:new Date().toISOString(),...buildReadySnapshot()};
     const draft={...collectDraftState(id),html:snapshot.html,draftReady:snapshot,draftCreatedAt:null};
@@ -3889,8 +3915,8 @@ Style: choose from the allowed values only. Never use words from the model name.
       {specPairs.length>0&&(
         <>
           <div className="note" style={{marginTop:4}}>
-            {remainingAi||remainingLook
-              ? `残り　AIの確かめ ${remainingAi}件・空でもOKの項目 ${remainingLook}件／全 ${specPairs.length}件`
+            {remainingAi||remainingLook||countryEmpty
+              ? `残り　AIの確かめ ${remainingAi}件・空でもOKの項目 ${remainingLook}件${countryEmpty?'・原産国が空':''}／全 ${specPairs.length}件`
               : '全部済み'}
           </div>
           <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
@@ -3969,6 +3995,13 @@ Style: choose from the allowed values only. Never use words from the model name.
       <textarea id="patchSpecs"
         value={specPasteText}
         onChange={e=>editSpecText(e.target.value)}
+        onPaste={e=>{
+          // ChatGPT の答えの原産国は推測かもしれないので使わず、今の値を残す。1行だけ貼ったときは、そのまま入れる。
+          const text=e.clipboardData.getData('text').replace(/\r\n?/g,'\n');
+          if(!text.trim().includes('\n')||!/Country of Origin/i.test(text)) return;
+          e.preventDefault();
+          document.execCommand('insertText',false,text.replace(/^[^\n:]*Country of Origin\**\s*:[^\n`]*/gim,()=>COUNTRY+': '+countryValue(specPairs)));
+        }}
         placeholder="ChatGPTの返答をコードブロックごと貼り付け"
         style={{marginTop:10,minHeight:120,resize:'vertical'}}
       />
@@ -4433,7 +4466,8 @@ Style: choose from the allowed values only. Never use words from the model name.
                     <td>{s.title}<br/><b>{s.revoId}</b>{mismatch&&<div style={{color:'var(--red)'}}>{mismatch}</div>}
                       {made&&<div className="mark">{madeText(made)}</div>}
                       {sheet&&<div className="mark">{sheet==='listed'?'シートで出品中':sheet==='sold'?'シートで売却・返品済み':'シートで損切り'}</div>}
-                      {emptyNames.length>0&&<div className="mark">確かめていないので空で入る：{emptyNames.join('・')}</div>}</td>
+                      {emptyNames.length>0&&<div className="mark">確かめていないので空で入る：{emptyNames.join('・')}</div>}
+                      {empty.country&&<div className="mark">原産国が空</div>}</td>
                     <td>{s.cond} →{' '}{s.cond==='Exc+5'?<select aria-label={s.revoId+' の eBay の状態'} value={grade}
                       onChange={e=>updateDraftFlags([id],{ebayGrade:e.target.value==='Excellent'?'Excellent':null},true)}>
                       <option value="Good">Good</option><option value="Excellent">Excellent（ほぼ無傷）</option>
@@ -4562,7 +4596,7 @@ Style: choose from the allowed values only. Never use words from the model name.
               <label style={{display:'block',marginTop:14}}>
                 <input type="checkbox" defaultChecked={localStorage.getItem('spec_ai_auto')==='1'}
                   onChange={e=>e.target.checked?localStorage.setItem('spec_ai_auto','1'):localStorage.removeItem('spec_ai_auto')}/>
-                オークレボの写真で AI が埋めた行は、確かめなしでOKにする
+                オークレボの写真で AI が埋めた行は、確かめなしでOKにする（原産国をのぞく）
               </label>
               <small>はじめは切。5本続けて間違いがなかったら入れる</small>
             </div>
