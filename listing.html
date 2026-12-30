@@ -291,6 +291,10 @@
     .fold{border-top:1px solid var(--bdr);margin-top:12px}
     .app .toast{position:static;transform:none;align-self:center;padding:4px 12px}
     .checked button,.checked button *{color:var(--mut)!important;background:white!important}
+    .pthumb.movable{cursor:grab}
+    .pthumb.moving{opacity:.4}
+    .pthumb.over{outline:4px solid var(--acc);outline-offset:-4px}
+    .not-ready{color:#983909}
     .step .pgrid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
     .step .pthumb>div[style]{background:white;max-width:75%;padding:4px;border-radius:4px}
     .draft-row,.draft-head,.draft-foot,.draft-actions,.html-area>div{flex-wrap:wrap}
@@ -461,6 +465,42 @@ const getPhotoFillBlankRows = (pairs,lines,keyCounts) => pairs.filter(({key,kind
   kind==='look' && !PHOTO_FILL_KEEP_LOOK.includes(key) &&
   keyCounts.get(key)===1 && !lines[lineIndex].includes('\u0060'.repeat(3))
 );
+// eBay の項目のうち、空で入るもの（OKにしていない AI の行／「写真から埋める」をしていない行）。
+function emptySpecs({specPasteText,specAi,specChecked}){
+  const text=String(specPasteText||''),pairs=parseSpecPairsWithLines(text),counts=countSpecKeys(pairs);
+  const names=rows=>rows.map(({key})=>WATCH_ITEM_SPEC_JP[key]||key);
+  return {
+    ai:names(pairs.filter(({key,value,kind},i)=>kind==='ok'&&counts.get(key)===1&&
+      Object.hasOwn(specAi||{},key)&&specAi[key]?.value===value&&specChecked?.[i]!==true)),
+    look:names(getPhotoFillRows(pairs,text.split(/\r?\n/),counts))
+  };
+}
+// 写真を並べ替えた・外したとき、AI の答えの「○枚目」を新しい番号にする。before・after は写真の id の順。
+function renumberNotes(ai,before,after){
+  const digits=t=>Number(t.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)));
+  let changed=false;
+  const next=Object.fromEntries(Object.entries(ai).map(([key,item])=>{
+    if(!item||item.buy||typeof item.note!=='string') return [key,item];
+    const note=item.note.replace(/([0-9０-９]+(?:\s*(?:枚目)?\s*[・、,，\/〜～~\-－と]\s*[0-9０-９]+)*)\s*枚目/g,(whole,list)=>{
+      const parts=list.replace(/枚目/g,'').split(/([・、,，\/〜～~\-－と])/).map(t=>t.trim()),numbers=[];
+      parts.forEach((part,i)=>{
+        if(i%2) return;
+        const n=digits(part),last=numbers.at(-1);
+        if(i&&/[〜～~\-－]/.test(parts[i-1])&&n>last&&n<=before.length) for(let k=last+1;k<n;k++) numbers.push(k);
+        numbers.push(n);
+      });
+      if(numbers.some(n=>n<1||n>before.length)) return whole;
+      const moved=numbers.map(n=>after.indexOf(before[n-1])+1);
+      if(moved.every((n,i)=>n===numbers[i])) return whole;
+      const left=moved.filter(Boolean).sort((a,b)=>a-b);
+      return left.length?left.join('・')+'枚目':'外した写真';
+    });
+    if(note===item.note) return [key,item];
+    changed=true;
+    return [key,{...item,note}];
+  }));
+  return changed?next:ai;
+}
 const WATCH_MOVEMENTS = ['Quartz','Automatic','Hand-winding','Solar','Kinetic','Digital'];
 const WATCH_GENDERS = ["Men's","Women's",'Unisex'];
 const WATCH_ACCESSORIES = ['Box','Case','Papers','New Belt','Chain'];
@@ -920,7 +960,10 @@ async function uploadBuyPhoto(src){
     return {src,cloudinaryUrl:secure_url};
   }finally{ clearTimeout(timer); }
 }
+// アプリの中で写真を並べ替えるときの印。枠や見出しに落としても、写真を足さない。
+const PHOTO_MOVE='application/x-listing-photo';
 function blockBuyDrop(e){
+  if(e.dataTransfer.types.includes(PHOTO_MOVE)){ e.preventDefault(); return true; }
   if(!['text/uri-list','text/html'].some(type=>isBuyUrl(e.dataTransfer.getData(type)))) return false;
   e.preventDefault();
   alert('仕入れ写真は eBay に載せられません');
@@ -2235,6 +2278,8 @@ function App() {
 
   const [photos,setPhotos]=useState([]);
   const photoIdRef=useRef(1);
+  const movingPhoto=useRef(null),pressedButton=useRef(false);
+  const [photoMove,setPhotoMove]=useState({});
   const [buyPhotos,setBuyPhotos]=useState([]);
   const [buyStatus,setBuyStatus]=useState({});
   const latestRef=useRef(null);
@@ -2955,6 +3000,24 @@ ${inputs.length ? inputs.join('\n') : '（入力なし）'}
     navigator.clipboard.writeText(html).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2500);});
   };
 
+  // 並べ替えと「外す」。AI の回答待ちの間は、送った写真の番号がずれるので動かさない。
+  function changePhotos(change){
+    if(busyRef.current) return alert('AIの回答を待っています。終わってから、写真を動かしてください');
+    const before=photos.map(p=>p.id),after=change(before);
+    const place=p=>{ const i=after.indexOf(p.id); return i<0?after.length:i; };
+    setPhotos(prev=>prev.filter(p=>after.includes(p.id)||!before.includes(p.id)).sort((a,b)=>place(a)-place(b)));
+    setSpecAi(ai=>renumberNotes(ai,before,after));
+  }
+  const removePhoto=id=>changePhotos(ids=>ids.filter(x=>x!==id));
+  const movePhoto=(id,target)=>{
+    if(id!==target) changePhotos(ids=>{
+      const next=ids.filter(x=>x!==id);
+      next.splice(ids.indexOf(target),0,id);
+      return next;
+    });
+  };
+  const endPhotoMove=()=>{ movingPhoto.current=null; setPhotoMove({}); };
+
   const handleFiles = async files => {
     setPhotosReading(prev=>prev+1);
     try {
@@ -3373,7 +3436,7 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(!wGender) addReason('gender','性別を選んでください');
     if(!confirmedEbayTitle) addReason("confirmTitle",'タイトルを確定してください');
     if((ebayTitle || finalTitleInput).trim().length>80) addReason("length",'タイトルは80字以内にしてください');
-    if(!readyPhotos.length || readyPhotos.length>MAX_LISTING_PHOTOS) addReason("photos",'写真は1〜'+MAX_LISTING_PHOTOS+'枚にしてください（今 '+readyPhotos.length+'枚）');
+    if(!readyPhotos.length || readyPhotos.length>MAX_LISTING_PHOTOS) addReason("photos",readyPhotos.length?'写真は'+MAX_LISTING_PHOTOS+'枚までです。あと '+(readyPhotos.length-MAX_LISTING_PHOTOS)+'枚外してください（今 '+readyPhotos.length+'枚）':'写真を入れてください');
     if(photosReading>0) addReason("waiting",'写真を読み込み中です');
     if(photos.some(p=>p.uploading)) addReason("waiting",'写真をアップロード中です');
     if(photos.some(p=>p.error)) addReason("error",'エラーの写真があります');
@@ -3498,14 +3561,15 @@ Style: choose from the allowed values only. Never use words from the model name.
       const entry={...reason};
       if(key==='mismatch'&&reason.message==='利益計算シートに管理番号を入れてください') entry.label='シートの管理番号';
       if(key==='confirmTitle'&&hasReason('rebuildTitle')) entry.target='build';
+      if(key==='photos'&&readyPhotos.length) entry.label='写真が'+(readyPhotos.length-MAX_LISTING_PHOTOS)+'枚多い（'+readyPhotos.length+'／'+MAX_LISTING_PHOTOS+'枚）';
       missing.push(entry);
     }
-    const next=missing[0];
+    const next=missing[0],madeNow=madeOf(normalizeRevoId(revoId));
     const {at,...previous}=draftReady||{};
     const readyChanged=draftReady&&!draftCreatedAt&&JSON.stringify(previous)!==JSON.stringify(buildReadySnapshot());
     return <section className="overview">
       <div className="identity">
-        {photos[0]&&<img src={photos[0].url} alt=""/>}
+        {photos[0]&&<img src={photos[0].url} alt="" draggable={false}/>}
         <div><b>{cardName||(!watchName&&'時計をまだ選んでいません')}</b><div>{watchName}</div></div>
       </div>
       <div className="figures">
@@ -3522,7 +3586,8 @@ Style: choose from the allowed values only. Never use words from the model name.
       <div className="chips">
         {missing.map(r=><button key={r.key} onClick={()=>jump(r)}>{r.label}</button>)}
         {draftReady&&!draftCreatedAt&&<b>準備完了に入っています</b>}
-        {readyChanged&&<span>直した分は、まだ準備完了に入っていません</span>}
+        {!draftReady&&!draftCreatedAt&&(!!watchName||photos.length>0)&&<b className="not-ready">{madeNow?madeText(madeNow)+'。準備完了は外れています':'まだ準備完了ではありません'}</b>}
+        {readyChanged&&<span className="not-ready">直した分は、まだ準備完了に入っていません（「保存」だけだと、候補から外れます）</span>}
         {!!remainingAi&&!reviewRows.length&&<span>AIの行 {remainingAi}件がまだです（空で入ります）</span>}
         {photos.length>0&&photoFillRows.length>0&&<span>「写真から埋める」で埋められる行が {photoFillRows.length}件あります</span>}
         {genderMismatch(wGender,confirmedEbayTitle,specPairs.find(p=>p.key==='Department'&&p.kind==='ok')?.value)&&
@@ -3568,8 +3633,14 @@ Style: choose from the allowed values only. Never use words from the model name.
   });
   const handleReady=()=>{
     if(!isWatch || readyReasons.length) return;
+    if(photoFillBusy) return alert('AIの回答を待っています。終わってから、もう一度押してください');
     const made=madeOf(normalizeRevoId(revoId));
     if((draftCreatedAt||made)&&!confirm('この管理番号は、'+(made?madeText(made):'もう作成済みです')+'。準備完了に戻すと、eBay の出品が2つになることがあります。続けますか？')) return;
+    const empty=emptySpecs({specPasteText,specAi,specChecked});
+    if((empty.ai.length||empty.look.length)&&!confirm('eBayの項目に、空で入るものがあります。\n'
+      +(empty.ai.length?'\nまだOKにしていない AIの行 '+empty.ai.length+'件：'+empty.ai.join('・'):'')
+      +(empty.look.length?'\nまだ「写真から埋める」をしていない行 '+empty.look.length+'件：'+empty.look.join('・'):'')
+      +'\n\n空のまま準備完了にしますか？\n（入れるときは「キャンセル」→ 右の'+[empty.look.length&&'「写真から埋める」',empty.ai.length&&'「AIの行をまとめてOK」'].filter(Boolean).join('と')+'）')) return;
     const id=currentDraftId ?? Date.now();
     const snapshot={at:new Date().toISOString(),...buildReadySnapshot()};
     const draft={...collectDraftState(id),html:snapshot.html,draftReady:snapshot,draftCreatedAt:null};
@@ -3594,13 +3665,16 @@ Style: choose from the allowed values only. Never use words from the model name.
     const mismatch=result.mismatch || watchCost(d.revoId,d.costManual,d.stockItemId).mismatch;
     return mismatch?{cost:null,mismatch}:result;
   }
+  const timeError=scheduleError(scheduleAt);
+  const PICK_FIRST='品をチェックしてください';
+  const errorColor=msg=>msg===PICK_FIRST||!items.length&&msg===timeError?'var(--mut)':'var(--red)';
   const csvErrors=[];
   for(const d of selected){
     const {mismatch}=candidateCost(d);
     if(mismatch) csvErrors.push(d.label+' '+mismatch);
   }
   if(candidateIds){
-    if(!items.length) csvErrors.push('品をチェックしてください');
+    if(!items.length) csvErrors.push(PICK_FIRST);
     const used=new Set(created.map(d=>d.draftReady?.revoId ?? d.revoId));
     for(const item of items){
       const label=item.revoId+' '+item.title;
@@ -3631,7 +3705,6 @@ Style: choose from the allowed values only. Never use words from the model name.
     if(sheet==='junk') listingErrors.push('利益計算シートで損切りの商品です：'+label);
   }
   if(policyMissing.length&&policyMade!==policyMissing.join()) listingErrors.push('eBay に配送ポリシー「'+policyMissing.map(n=>'US DDP $'+n).join('」「')+'」がありません。作ってから、下の「作った」にチェックしてください');
-  const timeError=scheduleError(scheduleAt);
   if(candidateIds&&timeError) listingErrors.push(timeError);
   const startTime=jstTime(scheduleAt);
   const notChecked=listingErrors.length?[]:listing.filter(r=>!checkedRows.current.has(rowKey(r,startTime)));
@@ -3698,6 +3771,21 @@ Style: choose from the allowed values only. Never use words from the model name.
     downloadDraftCsv(items);
     setCsvMessage('CSV を作りました（'+items.length+'品）。Seller Hub の Reports → Uploads で上げてください。上げたら、下書きの一覧で確かめてから『作成済みにする』を押してください');
   };
+  function pickCandidates(match){
+    setCandidateIds(match?candidates.filter(d=>match(madeOf(d.draftReady.revoId),sheetState(d.draftReady.revoId,d.stockItemId))).map(d=>d.id):[]);
+    setCsvMessage('');
+  }
+  const hasScheduled=!!candidateIds&&candidates.some(d=>madeOf(d.draftReady.revoId)?.kind==='schedule');
+  // まだ準備完了でない時計。もう eBay に入れたもの・シートで終わったものは出さない。
+  const waitingDrafts=candidateIds?draftList.filter(d=>d.category==='watch'&&!d.draftReady&&!d.draftCreatedAt):[];
+  const listed=new Set(candidates.map(d=>d.draftReady.revoId));
+  const numbered=waitingDrafts.filter(d=>{
+    const no=normalizeRevoId(d.revoId??'');
+    return no&&!listed.has(no)&&!sheetState(no,d.stockItemId);
+  });
+  const waitingRows=numbered.filter(d=>!madeOf(normalizeRevoId(d.revoId)));
+  const madeRows=numbered.filter(d=>madeOf(normalizeRevoId(d.revoId)));
+  const unnumbered=waitingDrafts.filter(d=>!normalizeRevoId(d.revoId??'')).length;
   const updateDraftFlags=(ids,patch,keep=false)=>{
     const rows=readDrafts();
     const next=rows.map(d=>ids.includes(d.id)?{...d,...patch,savedAt:stamp(d)}:d);
@@ -4246,19 +4334,39 @@ Style: choose from the allowed values only. Never use words from the model name.
               style={{display:'none'}}
               onChange={e => handleFiles(e.target.files)}
             />
+            {photos.length>1&&<div className="note">写真をつかんで動かすと、順番が変わります（1枚目が表紙）</div>}
+            {isWatch&&photos.length>0&&(draftCreatedAt||madeOf(normalizeRevoId(revoId)))&&
+              <div className="note">CSV を作った・eBay に入れた時計は、ここで並べ替えても eBay の写真は変わりません（eBay の画面で直す）</div>}
             {photos.length > 0 && (
               <div className="pgrid">
                 {photos.map((p, i) => (
-                  <div key={i} className="pthumb">
-                    <img src={p.url} alt="" />
-                    <div className="pidx">{i + 1}</div>
+                  <div key={p.id} title="つかんで動かすと、順番が変わります" draggable
+                    className={'pthumb movable'+(photoMove.id===p.id?' moving':photoMove.over===p.id?' over':'')}
+                    onMouseDown={e=>{ pressedButton.current=!!e.target.closest('button'); }}
+                    onDragStart={e=>{ if(pressedButton.current) return e.preventDefault(); e.dataTransfer.setData(PHOTO_MOVE,'1'); e.dataTransfer.effectAllowed='move'; movingPhoto.current=p.id; setPhotoMove({id:p.id}); }}
+                    onDragOver={e=>{
+                      if(movingPhoto.current==null) return;
+                      e.preventDefault();
+                      if(photoMove.over!==p.id) setPhotoMove({id:movingPhoto.current,over:p.id});
+                    }}
+                    onDragLeave={e=>{ if(movingPhoto.current!=null&&!e.currentTarget.contains(e.relatedTarget)) setPhotoMove(m=>m.over===p.id?{id:m.id}:m); }}
+                    onDrop={e=>{
+                      const id=movingPhoto.current;
+                      if(id==null) return;
+                      e.preventDefault();
+                      endPhotoMove();
+                      movePhoto(id,p.id);
+                    }}
+                    onDragEnd={endPhotoMove}>
+                    <img src={p.url} alt="" draggable={false} />
+                    <div className="pidx">{i + 1}{i===0&&' 表紙'}</div>
                     <div style={{position:'absolute', top:4, right:4, fontSize:14, fontWeight:700, lineHeight:1}}>
                       {p.uploading && <span style={{color:'var(--acc)'}}>{"\u2b06"}{isWatch&&"アップロード中"}</span>}
                       {!p.uploading && p.cloudinaryUrl && <span style={{color:'var(--blu)'}}>{"\u2601"}</span>}
                       {!p.uploading && p.error && <span style={{color:'var(--red)'}}>{"\u26a0"}{isWatch&&"エラー"}</span>}
                     </div>
                     <div className="pctrl">
-                      <button aria-label="外す" title="外す" className="tgbtn" style={{fontSize:14, padding:'2px 5px'}} onClick={() => setPhotos(prev => prev.filter((_, j) => j !== i))}>{"\u2715"}</button>
+                      <button aria-label="外す" title="外す" className="tgbtn" style={{fontSize:14, padding:'2px 5px'}} onClick={() => removePhoto(p.id)}>{"\u2715"}</button>
                     </div>
                   </div>
                 ))}
@@ -4285,7 +4393,7 @@ Style: choose from the allowed values only. Never use words from the model name.
           <button className="hbtn" style={{width:'auto',padding:'0 7px'}} onClick={()=>{
             const fresh=readDrafts();
             setDraftList(fresh);
-            setCandidateIds(fresh.filter(d=>d.category==='watch'&&d.draftReady&&!d.draftCreatedAt).map(d=>d.id));
+            setCandidateIds([]);
             setCsvMessage('');
           }}>出品の候補（{candidates.length}）</button>
           <button className="hbtn" onClick={startFresh} title="クリア">新しく始める</button>
@@ -4304,21 +4412,28 @@ Style: choose from the allowed values only. Never use words from the model name.
             </div>
             <div style={{overflow:'auto'}}>
               {hasChanges()&&<div className="warning">今開いている下書きに、保存していない直しがあります。CSV には入りません（閉じて「保存」か「作成準備完了にする」を押す）</div>}
+              <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
+                <button className="btn bblu bsm" onClick={()=>pickCandidates((made,sheet)=>!made&&!sheet)}>全部選択</button>
+                <button className="btn bsm" onClick={()=>pickCandidates(null)}>全部解除</button>
+                {hasScheduled&&<button className="btn bsm" onClick={()=>pickCandidates(made=>made?.kind==='schedule')}>予約の CSV を作った品を選ぶ</button>}
+              </div>
               <table className="candidate-table">
                 <thead><tr>{['選択','写真','タイトル／管理番号','状態 → eBay','枚数','価格','配送ポリシー／オファー／想定利益','準備完了日時','操作'].map(h=><th key={h}>{h}</th>)}</tr></thead>
                 <tbody>{candidates.map(d=>{
                   const {id,draftReady:s}=d;
                   const {mismatch}=candidateCost(d);
                   const {cost,stored,info,offer,minOffer,ddp,grade,sheet,made}=listingRow(d);
+                  const empty=emptySpecs(d),emptyNames=[...empty.ai,...empty.look];
                   return <tr key={id}>
                     <td><input type="checkbox" aria-label={s.revoId} checked={candidateIds.includes(id)} onChange={e=>{
                       setCandidateIds(e.target.checked?[...candidateIds,id]:candidateIds.filter(x=>x!==id));
                       setCsvMessage('');
                     }}/></td>
-                    <td><img width="56" height="56" style={{objectFit:'cover'}} src={s.photos[0]} alt=""/></td>
+                    <td><img width="56" height="56" style={{objectFit:'cover'}} src={s.photos[0]} alt="" draggable={false}/></td>
                     <td>{s.title}<br/><b>{s.revoId}</b>{mismatch&&<div style={{color:'var(--red)'}}>{mismatch}</div>}
                       {made&&<div className="mark">{madeText(made)}</div>}
-                      {sheet==='listed'&&<div className="mark">シートで出品中</div>}</td>
+                      {sheet&&<div className="mark">{sheet==='listed'?'シートで出品中':sheet==='sold'?'シートで売却・返品済み':'シートで損切り'}</div>}
+                      {emptyNames.length>0&&<div className="mark">確かめていないので空で入る：{emptyNames.join('・')}</div>}</td>
                     <td>{s.cond} →{' '}{s.cond==='Exc+5'?<select aria-label={s.revoId+' の eBay の状態'} value={grade}
                       onChange={e=>updateDraftFlags([id],{ebayGrade:e.target.value==='Excellent'?'Excellent':null},true)}>
                       <option value="Good">Good</option><option value="Excellent">Excellent（ほぼ無傷）</option>
@@ -4335,12 +4450,22 @@ Style: choose from the allowed values only. Never use words from the model name.
                   </tr>;
                 })}</tbody>
               </table>
+              {(waitingRows.length>0||madeRows.length>0||unnumbered>0)&&<div className="waiting" style={{margin:'12px 0'}}>
+                {waitingRows.length>0&&<b className="not-ready">まだ準備完了でない時計（{waitingRows.length}本）</b>}
+                {waitingRows.map(d=>{
+                  const count=(d.photos||[]).length;
+                  return <div key={d.id} style={{marginTop:4}}><b>{normalizeRevoId(d.revoId)}</b>　{d.ebayTitle||d.finalTitleInput||draftSummary(d).name}　写真{count}枚{count>MAX_LISTING_PHOTOS&&'（'+(count-MAX_LISTING_PHOTOS)+'枚多い）'}</div>;
+                })}
+                {madeRows.length>0&&<div style={{marginTop:4}}><b className="not-ready">CSV を作ったあと、準備完了が外れた時計（{madeRows.length}本）</b>　eBay に入っていれば、もう出さない</div>}
+                {madeRows.map(d=><div key={d.id} style={{marginTop:4}}><b>{normalizeRevoId(d.revoId)}</b>　{madeText(madeOf(normalizeRevoId(d.revoId)))}</div>)}
+                {unnumbered>0&&<div style={{marginTop:4}}>管理番号のない下書き {unnumbered}本</div>}
+              </div>}
               <section className="listing-csv">
                 <div className="row"><label htmlFor="scheduleAt"><b>出品を始める日時（日本時間）</b></label>
                   <input id="scheduleAt" type="datetime-local" value={scheduleAt} onChange={e=>{setScheduleAt(e.target.value);setCsvMessage('');}}/>
                   {!timeError&&<b>{jstLabel(startTime)} に始まります（これより前に上げる）</b>}</div>
                 {policyMissing.length>0&&<label><input type="checkbox" checked={policyMade===policyMissing.join()} onChange={e=>setPolicyMade(e.target.checked?policyMissing.join():'')}/> eBay に配送ポリシー「{policyMissing.map(n=>'US DDP $'+n).join('」「')}」を作った</label>}
-                {listingErrors.map((msg,i)=><div key={i} style={{color:'var(--red)'}}>{msg}</div>)}
+                {listingErrors.map((msg,i)=><div key={i} style={{color:errorColor(msg)}}>{msg}</div>)}
                 <div className="row">
                   <button className="btn bprim" disabled={!!listingErrors.length} onClick={()=>handleListingCsv('VerifyAdd')}>① 確かめる CSV（出品されない）</button>
                   <button className="btn bprim" disabled={!!listingErrors.length||!!notChecked.length} onClick={()=>handleListingCsv('Add')}>② 予約の CSV（出品になる）</button>
@@ -4351,7 +4476,7 @@ Style: choose from the allowed values only. Never use words from the model name.
               </section>
               <details style={{margin:'12px 0'}}><summary>予備：下書きの CSV（今までの形）</summary>
                 <p>状態の Excellent・Fair、ポリシー、最低オファー、発送元、ストアカテゴリーは入りません。eBay の一括編集で入れます</p>
-                {csvErrors.map((msg,i)=><div key={i} style={{color:'var(--red)'}}>{msg}</div>)}
+                {csvErrors.map((msg,i)=><div key={i} style={{color:errorColor(msg)}}>{msg}</div>)}
                 <button className="btn bblu" disabled={!!csvErrors.length} onClick={handleCsv}>下書き依頼（CSV を作る）</button>
               </details>
               <div >
