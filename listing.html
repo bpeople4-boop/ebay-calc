@@ -3623,10 +3623,16 @@ Country of Origin: one value only, and only from text you can actually read on t
       if(key==='photos'&&readyPhotos.length) entry.label='写真が'+(readyPhotos.length-MAX_LISTING_PHOTOS)+'枚多い（'+readyPhotos.length+'／'+MAX_LISTING_PHOTOS+'枚）';
       missing.push(entry);
     }
+    // まだ入れていない欄に枠を付ける（太い枠＝入れないと準備完了にできない・点線＝空でも進める）。見た目だけで、保存する中身は変えない。
+    const waitsAi=specPairs.some((p,i)=>REQUIRED_SPECS.includes(p.key)&&getSpecAi(p)&&!isSpecChecked(i));
+    const must=[...new Set(missing.map(m=>['specs','rebuildSpec'].includes(m.key)?'specMake':m.key==='buyReview'||m.key==='specRequired'&&waitsAi?'specAiOk':m.label==='シートの管理番号'?'':m.target))].filter(Boolean);
+    const soft=[!wSerial.trim()&&'serial',beltMissing&&'beltSize',!noBattery(wMovement)&&!wBattery&&'batteryPick',!strapOf({wStrap,wBeltExtras})&&'strapPick'].filter(Boolean);
+    const frame=(ids,line)=>ids.length?ids.map(id=>'#'+id).join(',')+'{outline:'+line+' #c2410c;outline-offset:1px;border-radius:7px}':'';
     const next=missing[0],madeNow=madeOf(normalizeRevoId(revoId));
     const {at,...previous}=draftReady||{};
     const readyChanged=draftReady&&!draftCreatedAt&&JSON.stringify(previous)!==JSON.stringify(buildReadySnapshot());
     return <section className="overview">
+      <style>{frame(must,'3px solid')+frame(soft,'2px dashed')}</style>
       <div className="identity">
         {photos[0]&&<img src={photos[0].url} alt="" draggable={false}/>}
         <div><b>{cardName||(!watchName&&'時計をまだ選んでいません')}</b><div>{watchName}</div></div>
@@ -3949,14 +3955,14 @@ Country of Origin: one value only, and only from text you can actually read on t
         <button className="btn bblu bsm" disabled={!!reviewDisabledReason||editedSpecs.length>0} onClick={()=>handlePhotoFill(true)}>写真でもう一度埋める</button>
         {reviewDisabledReason&&<div className="note">{reviewDisabledReason}</div>}
       </div>}
-      <button type="button" className="btn bblu bsm" style={{marginLeft:6}} ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
+      <button type="button" className="btn bblu bsm" style={{marginLeft:6}} id="specMake" ref={specBuildButtonRef} onClick={handleBuildWatchSpecs}>
         アプリの入力から作る
       </button>
       <button type="button" className="btn bblu bsm" style={{marginLeft:6}} onClick={()=>handlePhotoFill()} disabled={!!photoFillDisabledReason}>
         写真から埋める
       </button>
       {remainingAi>0&&<>
-        <button type="button" className="btn bblu bsm" style={{marginLeft:6}} disabled={photoFillBusy} onClick={approveAllAi}>
+        <button type="button" className="btn bblu bsm" style={{marginLeft:6}} id="specAiOk" disabled={photoFillBusy} onClick={approveAllAi}>
           AIの行をまとめてOK（{remainingAi}件）
         </button>
       </>}
@@ -4876,10 +4882,10 @@ Country of Origin: one value only, and only from text you can actually read on t
               </div>
               <div id="shipCheck" tabIndex={-1} style={{margin:'8px 0'}}>
                 {!noBattery(wMovement)&&<><div className="input-label">電池（お客さんには見えません）</div>
-                  <div className="chklist">{[['changed','交換した'],['same','していない'],['unknown','不明']].map(([v,name])=><div key={v} className={`chkbtn ${wBattery===v?'on':''}`} onClick={()=>setWBattery(wBattery===v?'':v)}><span className="dot" />{name}</div>)}</div>
+                  <div className="chklist" id="batteryPick">{[['changed','交換した'],['same','していない'],['unknown','不明']].map(([v,name])=><div key={v} className={`chkbtn ${wBattery===v?'on':''}`} onClick={()=>setWBattery(wBattery===v?'':v)}><span className="dot" />{name}</div>)}</div>
                   {wBattery==='changed'&&<label className="input-label" style={{display:'block',marginTop:4}}>電池の銘柄（分かれば）<input id="batteryName" autoComplete="off" type="text" value={wBatteryName} onChange={e=>setWBatteryName(e.target.value)} placeholder="例：maxell SR920SW"/></label>}</>}
                 <div className="input-label" style={{marginTop:8}}>ベルト（「社外」は、説明文にも入ります）</div>
-                <div className="chklist">{[['original','純正'],['aftermarket','社外'],['unknown','不明']].map(([v,name])=><div key={v} className={`chkbtn ${strapOf({wStrap,wBeltExtras})===v?'on':''}`} onClick={()=>chooseStrap(strapOf({wStrap,wBeltExtras})===v?'':v)}><span className="dot" />{name}</div>)}</div>
+                <div className="chklist" id="strapPick">{[['original','純正'],['aftermarket','社外'],['unknown','不明']].map(([v,name])=><div key={v} className={`chkbtn ${strapOf({wStrap,wBeltExtras})===v?'on':''}`} onClick={()=>chooseStrap(strapOf({wStrap,wBeltExtras})===v?'':v)}><span className="dot" />{name}</div>)}</div>
               </div>
               <label className="input-label" style={{display:'block'}}>特記事項（Claude へのメモ・お客さんには見えません）
                 <textarea id="memo" autoComplete="off" rows={3} style={{alignContent:'start'}} value={wMemo} onChange={e=>setWMemo(e.target.value)} placeholder="例：裏ぶたにはがれ、右下のラグに黒い点"/></label>
@@ -4982,7 +4988,7 @@ Country of Origin: one value only, and only from text you can actually read on t
               <div className="sttl">ベルトの長さ</div>
               <div className="chklist"><div className={`chkbtn ${wBeltFree?'on':''}`} onClick={()=>setWBeltFree(p=>!p)}><span className="dot" />Free</div></div>
               <div className="fcol" style={{marginTop:6}}><div className={`fopt2 ${wBeltDiverExt?'on':''}`} onClick={()=>setWBeltDiverExt(p=>!p)}><span className="en">with the diver extension unfolded</span><span className="jp">ダイバーエクステンションを広げた状態のサイズ（Freeオフのときだけ有効）</span></div></div>
-              <input type="text" value={wBeltSizeCm} onChange={e=>setWBeltSizeCm(e.target.value)} onBlur={()=>{setWBeltSizeCm(p=>normalizeBeltSizeCm(p));addWristRow();}} placeholder="16.5" style={{marginTop:4}} />
+              <input id="beltSize" type="text" value={wBeltSizeCm} onChange={e=>setWBeltSizeCm(e.target.value)} onBlur={()=>{setWBeltSizeCm(p=>normalizeBeltSizeCm(p));addWristRow();}} placeholder="16.5" style={{marginTop:4}} />
               <div className="note">cm単位。未入力＝Free / 数値のみ＝実寸表記 / Free＋数値＝「Free (MAX ○cm / ○inch)」</div>
               <div className="note" style={{marginTop:4,color:'var(--acc)'}}>
                 <span style={{whiteSpace:'normal'}}>出力プレビュー：{formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})}<button type="button" className={`spec-copy-btn ${beltSizeCopied?'done':''}`} style={{position:'static',transform:'none',display:'inline-flex',verticalAlign:'middle',marginLeft:6,width:'auto',minWidth:32,padding:'0 5px'}} title="Belt Sizeをコピー" onClick={()=>copyText(formatWatchBeltSize({wBeltSizeCm,wBeltFree,wBeltDiverExt})).then(()=>{setBeltSizeCopied(true);setTimeout(()=>setBeltSizeCopied(false),2500);})}>{beltSizeCopied?'コピー済み':'⧉'}</button></span>
