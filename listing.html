@@ -472,6 +472,12 @@ const memoLeft=({wMemo,wMemoDone})=>{
   return !!memo&&memo!==String(wMemoDone??'').trim();
 };
 const MEMO_LEFT='特記事項がまだ反映されていません';
+// 電池・ベルト：発送の書類で使う。電池は説明文・CSV・AI へ送る文に入れない。「社外」は、説明文に「社外ベルト」の英文があるかで決める（選びと文をずらさない）。
+const AFTERMARKET='社外ベルト';
+const strapOf=({wStrap,wBeltExtras})=>(wBeltExtras||[]).some(x=>x.presetLabel===AFTERMARKET&&x.en?.trim())?'aftermarket':wStrap==='aftermarket'?'':wStrap??'';
+const noBattery=movement=>['Automatic','Hand-winding'].includes(movement);
+const checkLeft=d=>[!noBattery(d.wMovement)&&!d.wBattery&&'電池',!strapOf(d)&&'ベルト'].filter(Boolean).join('・');
+const CHECK_LEFT='がまだ選ばれていません（発送の書類で使います）';
 // eBay の項目のうち、空で入るもの（OKにしていない AI の行／「写真から埋める」をしていない行）。
 function emptySpecs({specPasteText,specAi,specChecked}){
   const text=String(specPasteText||''),pairs=parseSpecPairsWithLines(text),counts=countSpecKeys(pairs);
@@ -2224,6 +2230,9 @@ function App() {
   const [wSerial,setWSerial]=useState('');
   const [wMemo,setWMemo]=useState('');
   const [wMemoDone,setWMemoDone]=useState('');
+  const [wBattery,setWBattery]=useState('');
+  const [wBatteryName,setWBatteryName]=useState('');
+  const [wStrap,setWStrap]=useState('');
   const [wCaseChoice,setWCaseChoice]=useState('scuffs');
   const [wCaseExtras,setWCaseExtras]=useState([]);
   const [wBeltChoice,setWBeltChoice]=useState('scuffs');
@@ -2388,6 +2397,7 @@ function App() {
     funcDef,funcCus,lensExtras,finExtras,funcExtras,bundles,noCharger,ebayTitle,titleCandidates,finalTitleInput,
     specials,readExtras,withItems,color,snType,snValue,brand,model,itemSpecifics,html,finalTitleConfirmed,
     wReadOn,wReadExtras,wModifier,wModifierYear,wRefNumber,wFeature,wSlotSize,wSlotDial,wSlotWater,wSlotMaterial,wSlotFunction,wSlotDecoration,wMovement,wGender,wAccessories,wSerial,wMemo,wMemoDone,
+    wBattery:noBattery(wMovement)?'':wBattery,wBatteryName:!noBattery(wMovement)&&wBattery==='changed'?wBatteryName:'',wStrap:strapOf({wStrap,wBeltExtras}),
     wCaseChoice,wCaseExtras,wBeltChoice,wBeltExtras,wCrystalExtras,wCrystalOn,wBeltSizeCm,wBeltFree,wBeltDiverExt,wFuncDef,wFuncExtras,wBundles,wBundleOther,wExtraLinksCount,
     specPasteText,specChecked,specAi,ebayDraftUrl,
   });
@@ -2468,6 +2478,7 @@ function App() {
     setWMovement(draft.wMovement ?? ''); setWGender(draft.wGender ?? '');
     setWAccessories(draft.wAccessories ?? []); setWSerial(draft.wSerial ?? '');
     setWMemo(draft.wMemo ?? ''); setWMemoDone(draft.wMemoDone ?? '');
+    setWBattery(draft.wBattery ?? ''); setWBatteryName(draft.wBatteryName ?? ''); setWStrap(strapOf(draft));
     setWCaseChoice(draft.wCaseChoice ?? 'scuffs'); setWCaseExtras(draft.wCaseExtras ?? []);
     setWBeltChoice(draft.wBeltChoice ?? 'scuffs'); setWBeltExtras(draft.wBeltExtras ?? []);
     setWCrystalExtras(draft.wCrystalExtras ?? []); setWCrystalOn(draft.wCrystalOn ?? true); setWBeltSizeCm(draft.wBeltSizeCm ?? ''); setWBeltFree(!!draft.wBeltFree); setWBeltDiverExt(!!draft.wBeltDiverExt);
@@ -2570,7 +2581,7 @@ function App() {
     setWReadExtras([]);
     setWModifier('none'); setWModifierYear(''); setWRefNumber('');
     setWSlotSize(''); setWSlotDial(''); setWSlotWater(''); setWSlotMaterial(''); setWSlotFunction(''); setWSlotDecoration('');
-    setWMovement(''); setWGender(''); setWAccessories([]); setWSerial(''); setWMemo(''); setWMemoDone('');
+    setWMovement(''); setWGender(''); setWAccessories([]); setWSerial(''); setWMemo(''); setWBattery(''); setWBatteryName(''); setWStrap(''); setWMemoDone('');
     setWCaseChoice('scuffs'); setWCaseExtras([]); setWBeltChoice('scuffs'); setWBeltExtras([]);
     setWCrystalExtras([]); setWBeltSizeCm(''); setWBeltFree(false); setWBeltDiverExt(false); setWFuncDef(true); setWBundles([]); setWBundleOther(''); setWExtraLinksCount('');
     setWFuncExtras([]);
@@ -2807,6 +2818,19 @@ ${sold}`;
   const addReadExtra = setter => setter(p=>p.length>=5 ? p : [...p,{id:extraIdRef.current++,jp:'',en:'',ref:'なし'}]);
   const addExtra = setter => setter(p => p.length >= 5 ? p : [...p, { id: extraIdRef.current++, jp:'', en:'' }]);
   const addPresetExtra = (setter, preset) => setter(p => (p.length >= 5 || p.some(x=>x.presetLabel===preset.label)) ? p : [...p, { id: extraIdRef.current++, jp: preset.jp, en: preset.en, presetLabel: preset.label }]);
+  // 「社外」を選ぶとベルトの文も入れ、ほかに変えると外す。
+  const chooseStrap=next=>{
+    const preset=WATCH_BELT_PRESETS.find(p=>p.label===AFTERMARKET),line=wBeltExtras.find(x=>x.presetLabel===AFTERMARKET);
+    if(next==='aftermarket'){
+      if(!line&&wBeltExtras.length>=5) return alert('ベルトの文が5つあるので、「社外品です」の文を足せません。先に「4 状態の説明」のベルトの文を1つ消してください');
+      if(line&&!line.en.trim()) updateExtra(setWBeltExtras,line.id,'en',preset.en);
+      addPresetExtra(setWBeltExtras,preset);
+    }else if(line){
+      if((line.jp!==preset.jp||line.en!==preset.en)&&!confirm('「社外ベルト」の文は、手で直してあります。この文を消しますか？')) return;
+      removeExtra(setWBeltExtras,line.id);
+    }
+    setWStrap(next);
+  };
   const updateExtra = (setter, id, field, value) => setter(p => p.map(x => x.id === id ? { ...x, [field]: value } : x));
   const removeExtra = (setter, id) => setter(p => p.filter(x => x.id !== id));
   const presentOpticNotes = op => ([
@@ -3632,6 +3656,7 @@ Country of Origin: one value only, and only from text you can actually read on t
         {!wSerial.trim()&&<button className="soft" onClick={()=>jump({step:1,target:'serial'})}>シリアル番号（なければ空でOK）</button>}
         {beltMissing&&<span>ベルトの長さがまだです</span>}
         {memoLeft({wMemo,wMemoDone})&&<button className="soft" onClick={()=>jump({step:1,target:'memo'})}>{MEMO_LEFT}</button>}
+        {!!checkLeft({wMovement,wBattery,wStrap,wBeltExtras})&&<button className="soft" onClick={()=>jump({step:1,target:'shipCheck'})}>{checkLeft({wMovement,wBattery,wStrap,wBeltExtras})}を選ぶ</button>}
       </div>
     </section>;
   }
@@ -3674,7 +3699,8 @@ Country of Origin: one value only, and only from text you can actually read on t
     if((draftCreatedAt||made)&&!confirm('この管理番号は、'+(made?madeText(made):'もう作成済みです')+'。準備完了に戻すと、eBay の出品が2つになることがあります。続けますか？')) return;
     const empty=emptySpecs({specPasteText,specAi,specChecked});
     const someEmpty=empty.ai.length||empty.look.length||empty.country;
-    const memoText=memoLeft({wMemo,wMemoDone})?MEMO_LEFT+'：'+[...wMemo.trim().replace(/\s+/g,' ')].slice(0,40).join(''):'';
+    const left=checkLeft({wMovement,wBattery,wStrap,wBeltExtras});
+    const memoText=[memoLeft({wMemo,wMemoDone})&&MEMO_LEFT+'：'+[...wMemo.trim().replace(/\s+/g,' ')].slice(0,40).join(''),left&&left+CHECK_LEFT].filter(Boolean).join('\n');
     if(memoText&&!someEmpty&&!confirm(memoText+'\n\nこのまま準備完了にしますか？')) return;
     if(someEmpty&&!confirm((memoText?memoText+'\n\n':'')+'eBayの項目に、空で入るものがあります。\n'
       +(empty.ai.length?'\nまだOKにしていない AIの行 '+empty.ai.length+'件：'+empty.ai.join('・'):'')
@@ -4500,7 +4526,8 @@ Country of Origin: one value only, and only from text you can actually read on t
                       {sheet&&<div className="mark">{sheet==='listed'?'シートで出品中':sheet==='sold'?'シートで売却・返品済み':'シートで損切り'}</div>}
                       {emptyNames.length>0&&<div className="mark">確かめていないので空で入る：{emptyNames.join('・')}</div>}
                       {empty.country&&<div className="mark">原産国が空</div>}
-                      {memoLeft(d)&&<div className="mark">{MEMO_LEFT}</div>}</td>
+                      {memoLeft(d)&&<div className="mark">{MEMO_LEFT}</div>}
+                      {!!checkLeft(d)&&<div className="mark">{checkLeft(d)}{CHECK_LEFT}</div>}</td>
                     <td>{s.cond} →{' '}{s.cond==='Exc+5'?<select aria-label={s.revoId+' の eBay の状態'} value={grade}
                       onChange={e=>updateDraftFlags([id],{ebayGrade:e.target.value==='Excellent'?'Excellent':null},true)}>
                       <option value="Good">Good</option><option value="Excellent">Excellent（ほぼ無傷）</option>
@@ -4847,8 +4874,15 @@ Country of Origin: one value only, and only from text you can actually read on t
                   <option value="">自動</option><option>あり</option><option>なし</option>
                 </select></label>
               </div>
+              <div id="shipCheck" tabIndex={-1} style={{margin:'8px 0'}}>
+                {!noBattery(wMovement)&&<><div className="input-label">電池（お客さんには見えません）</div>
+                  <div className="chklist">{[['changed','交換した'],['same','していない'],['unknown','不明']].map(([v,name])=><div key={v} className={`chkbtn ${wBattery===v?'on':''}`} onClick={()=>setWBattery(wBattery===v?'':v)}><span className="dot" />{name}</div>)}</div>
+                  {wBattery==='changed'&&<label className="input-label" style={{display:'block',marginTop:4}}>電池の銘柄（分かれば）<input id="batteryName" autoComplete="off" type="text" value={wBatteryName} onChange={e=>setWBatteryName(e.target.value)} placeholder="例：maxell SR920SW"/></label>}</>}
+                <div className="input-label" style={{marginTop:8}}>ベルト（「社外」は、説明文にも入ります）</div>
+                <div className="chklist">{[['original','純正'],['aftermarket','社外'],['unknown','不明']].map(([v,name])=><div key={v} className={`chkbtn ${strapOf({wStrap,wBeltExtras})===v?'on':''}`} onClick={()=>chooseStrap(strapOf({wStrap,wBeltExtras})===v?'':v)}><span className="dot" />{name}</div>)}</div>
+              </div>
               <label className="input-label" style={{display:'block'}}>特記事項（Claude へのメモ・お客さんには見えません）
-                <textarea id="memo" autoComplete="off" rows={3} style={{alignContent:'start'}} value={wMemo} onChange={e=>setWMemo(e.target.value)} placeholder="例：裏ぶたにはがれ、社外ベルト、電池交換済み"/></label>
+                <textarea id="memo" autoComplete="off" rows={3} style={{alignContent:'start'}} value={wMemo} onChange={e=>setWMemo(e.target.value)} placeholder="例：裏ぶたにはがれ、右下のラグに黒い点"/></label>
               {!!wMemo.trim()&&<div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:8,fontSize:14,margin:'4px 0 8px'}}>
                 {memoLeft({wMemo,wMemoDone})?<><b className="not-ready">まだ反映していません</b>
                   <button className="btn bsm" onClick={()=>setWMemoDone(wMemo)}>反映済みにする</button></>:<span>反映済み（直したあとは「保存」を押してください）</span>}
@@ -4937,7 +4971,7 @@ Country of Origin: one value only, and only from text you can actually read on t
                 <div className="wsub-ttl">ベルト</div>
                 <div className="fcol">{WATCH_BELT_OPTS.map(o=><div key={o.val} className={`fopt2 ${wBeltChoice===o.val?'on':''}`} onClick={()=>setWBeltChoice(wBeltChoice===o.val?'':o.val)}><span className="en">{o.en}</span><span className="jp">{o.jp}</span></div>)}</div>
                 {!wBeltChoice && <div className="wsub-off">基本文なし（追加文のみ出力されます）</div>}
-                <ExtraEditor extras={wBeltExtras} onAdd={()=>addExtra(setWBeltExtras)} onUpdate={(id,f,v)=>updateExtra(setWBeltExtras,id,f,v)} onRemove={id=>removeExtra(setWBeltExtras,id)} onChat={()=>handleChatAppearance(wBeltExtras)} presets={WATCH_BELT_PRESETS} onAddPreset={p=>addPresetExtra(setWBeltExtras,p)}/>
+                <ExtraEditor extras={wBeltExtras} onAdd={()=>addExtra(setWBeltExtras)} onUpdate={(id,f,v)=>updateExtra(setWBeltExtras,id,f,v)} onRemove={id=>removeExtra(setWBeltExtras,id)} onChat={()=>handleChatAppearance(wBeltExtras)} presets={WATCH_BELT_PRESETS} onAddPreset={p=>p.label===AFTERMARKET?chooseStrap('aftermarket'):addPresetExtra(setWBeltExtras,p)}/>
               </div>
             </div>
             <div className="sec"><div className="sttl">動作</div><div className={`fopt ${wFuncDef?'on':''}`} onClick={()=>setWFuncDef(p=>!p)}>✓ It works properly.</div><ExtraEditor extras={wFuncExtras} onAdd={()=>addExtra(setWFuncExtras)} onUpdate={(id,f,v)=>updateExtra(setWFuncExtras,id,f,v)} onRemove={id=>removeExtra(setWFuncExtras,id)} onChat={()=>handleChatFunctional(wFuncExtras)} presets={WATCH_FUNC_PRESETS} onAddPreset={p=>addPresetExtra(setWFuncExtras,p)}/></div>
